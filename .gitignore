@@ -190,5 +190,6 @@ Temporary Items
 .git
 .idea
 .claude
+bin
 
 # End of https://www.toptal.com/developers/gitignore/api/macos,goland,go,git
