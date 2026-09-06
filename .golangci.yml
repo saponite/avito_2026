@@ -74,8 +74,6 @@ linters: # Список активных и отключённых линтер�
           deny:
             - pkg: io/ioutil  # Запрет использовать устаревший пакет
               desc: "Использование устаревшего пакета io/ioutil запрещено (замените вызовы на аналоги из пакетов os/io)"
-            - pkg: log/slog
-              desc: "Используй zerolog (github.com/rs/zerolog) вместо log/slog"
 
     revive:
       severity: warning  # Нарушения revive будут как предупреждения, а не ошибки
@@ -97,10 +95,15 @@ formatters: # Форматтеры кода (проверка стиля)
     - gci      # Форматтер импортов (гибкая альтернатива goimports)
   settings:
     gofumpt:
-      extra-rules: true  # Включить дополнительные строгие правила (например, удаление лишних пустых строк)
+      # module-path обязателен вместе с gci Prefix(...): без него gofumpt
+      # считает импорты своего модуля «чужими» и склеивает их со std-блоком,
+      # а gci тут же разводит их обратно — форматтеры конфликтуют.
+      module-path: avito-kitchen
+      extra:
+        group-params: true  # Параметры одного типа в сигнатурах группировать (бывший extra-rules)
     gci:
       sections: # Порядок группировки импортов
         - Standard  # Стандартная библиотека
         - Default   # Сторонние зависимости
-        - Prefix(github.com/lamplabacamp/local-assist)  # Локальные импорты проекта
+        - Prefix(avito-kitchen)  # Локальные импорты проекта
       no-inline-comments: false  # Разрешить комментарии после импортов (true — запретит)
