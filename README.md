@@ -4,9 +4,11 @@
 проект и реализация API-сервиса, расширяющего основную площадку, — маркетплейс
 доставки еды с закрытым API для заведений и публичным API для веб-клиента.
 
-> **Статус репозитория:** этап «Архитектура» завершён — CJM, C4, ER-диаграммы,
-> OpenAPI 3.1, SQL-миграции (проверены прогоном up/down в PostgreSQL 16).
-> Следующий этап — реализация сервисов на Go (см. [docs/PLAN.md](docs/PLAN.md)).
+> **Статус репозитория:** этап «Архитектура» завершён (CJM, C4, ER-диаграммы,
+> OpenAPI 3.1, SQL-миграции). Реализация начата: сервис `kitchen` запускается,
+> применяет миграции и обслуживает **каталог** (заведения, меню, поиск) —
+> см. раздел [Запуск](#запуск). Корзина, заказы, Merchant API и демо-заведение
+> — по плану [docs/PLAN.md](docs/PLAN.md).
 
 **Интерактивная диаграмма архитектуры (CloudArch):**
 https://web.cloud-arch.ru/v/avito-kitchen-mvp — топология с тремя проигрываемыми
@@ -177,8 +179,39 @@ DELIVERED) либо отмена с причиной до начала гото�
 * **Миграции:** прогон `up → down → up` в PostgreSQL 16 (docker) + smoke-тест
   ограничений: FK, частичный уникальный индекс активной корзины, триггер
   `updated_at`.
+* **Go-код:** `task lint` (golangci-lint v2.13.2, конфиг `.golangci.yml`,
+  ~20 линтеров + форматтеры gofumpt/gci) — 0 проблем; `go test ./...` — ok.
 
 ## Запуск
 
-Реализация сервисов на Go и `docker compose up` — следующий этап
-([docs/PLAN.md](docs/PLAN.md), раздел «Не входит в этот этап»).
+Сервис `kitchen` (этап частичной реализации — каталог):
+
+```bash
+# PostgreSQL (пока без docker compose — он появится вместе с контейнерами сервисов)
+docker run -d --name kitchen-pg -e POSTGRES_USER=kitchen -e POSTGRES_PASSWORD=kitchen \
+  -e POSTGRES_DB=kitchen -p 5432:5432 postgres:16-alpine
+
+# Сервис: применит миграции автоматически и начнёт слушать :8080
+cd services/kitchen
+KITCHEN_POSTGRES_DSN="postgres://kitchen:kitchen@localhost:5432/kitchen?sslmode=disable" \
+  go run ./cmd/kitchen
+
+# Проверка
+curl -s localhost:8080/healthz
+curl -s localhost:8080/api/v1/merchants?open=true
+curl -s "localhost:8080/api/v1/menu-items?q=пеппер"
+```
+
+Конфигурация — переменные окружения (`internal/config`): `KITCHEN_HTTP_ADDR`
+(по умолчанию `:8080`), `KITCHEN_POSTGRES_DSN`, `KITCHEN_DB_MAX_CONNS` (16),
+`KITCHEN_SHUTDOWN_TIMEOUT` (30s), `KITCHEN_DB_CONNECT_TIMEOUT` (30s).
+
+Устройство сервиса:
+
+* **Graceful shutdown**: SIGINT/SIGTERM → перестаём принимать соединения →
+  ждём завершения обрабатываемых запросов (дедлайн 30s) → закрываем пул БД.
+* **Конкурентность**: `net/http` обслуживает каждое соединение в своей
+  горутине; параллельные запросы делят пул pgx (16 соединений хватает на
+  ~1000 RPS каталожных чтений; согласовано с `max_connections` PostgreSQL).
+* Миграции встроены в бинарник (`embed`) и применяются при старте.
+* Ошибки — RFC 7807, логи — `slog` (JSON).
