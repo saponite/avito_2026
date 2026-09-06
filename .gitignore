@@ -1,6 +1,9 @@
 # Created by https://www.toptal.com/developers/gitignore/api/macos,goland,go,git
 # Edit at https://www.toptal.com/developers/gitignore?templates=macos,goland,go,git
 
+### Локальные инструменты (task устанавливает сюда golangci-lint и форматтеры) ###
+bin/
+
 ### Git ###
 # Created by git for backups. To disable backups in Git:
 # $ git config --global mergetool.keepBackup false
@@ -186,5 +189,6 @@ Temporary Items
 *.icloud
 .git
 .idea
+.claude
 
 # End of https://www.toptal.com/developers/gitignore/api/macos,goland,go,git
