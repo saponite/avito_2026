@@ -1,0 +1,7 @@
+# Конфигурация Redocly CLI для линта OpenAPI-спецификации.
+# Запуск: npx @redocly/cli lint docs/api/openapi.yaml
+extends:
+  - recommended
+rules:
+  # MVP запускается локально через docker compose — сервер localhost оправдан.
+  no-server-example.com: off

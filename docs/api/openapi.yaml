@@ -1,0 +1,1052 @@
+openapi: 3.1.0
+info:
+  title: Avito Kitchen API
+  version: 0.1.0
+  summary: API платформы «Авито.Кухня» — маркетплейс доставки еды
+  description: |
+    Спецификация MVP платформы «Авито.Кухня». Тре фасада:
+
+    * **Public API** (`/api/v1`) — для веб-клиента. Авторизация пользователей
+      вне рамок MVP: клиент передаёт заголовок `X-User-Id` (UUID), под которым
+      хранятся корзина и заказы. В продакшене заголовок заменяется токеном
+      авторизации Авито, схема API не меняется.
+    * **Merchant API** (`/api/v1/merchant`) — закрытый API заведений.
+      Аутентификация заголовком `X-Api-Key`, ключи выдаются при регистрации.
+    * **Internal API** (`/internal/v1`) — провижининг заведений (onboarding),
+      защищён заголовком `X-Internal-Token`.
+
+    Все денежные величины — целые числа в минорных единицах (копейках).
+    Ошибки — RFC 7807 (application/problem+json).
+  license:
+    name: UNLICENSED
+    url: https://example.com/license
+
+servers:
+  - url: http://localhost:8080
+    description: Локальный запуск (docker compose)
+
+tags:
+  - name: Public / Каталог
+    description: Заведения и меню для веб-клиента
+  - name: Public / Корзина
+    description: Серверная корзина пользователя (X-User-Id)
+  - name: Public / Заказы
+    description: "Заказы пользователя: оформление, статусы, отмена"
+  - name: Merchant / Профиль
+    description: Профиль заведения (X-Api-Key)
+  - name: Merchant / Меню
+    description: Управление меню заведения (X-Api-Key)
+  - name: Merchant / Заказы
+    description: Приём и исполнение заказов (X-Api-Key)
+  - name: Internal
+    description: Провижининг заведений (X-Internal-Token)
+  - name: Webhook
+    description: |
+      Контракт вебхуков, которые платформа отправляет в заведения (POST на
+      callback_url). Путь указан относительно сервера заведения. Доставка
+      at-least-once с ретраями — обработчик обязан быть идемпотентным по
+      (eventId).
+
+paths:
+  /api/v1/merchants:
+    get:
+      operationId: listMerchants
+      security: []
+      tags: [Public / Каталог]
+      summary: Список заведений
+      description: Возвращает заведения платформы. Фильтр `open` — только открытые.
+      parameters:
+        - name: open
+          in: query
+          description: Показать только открытые заведения
+          schema:
+            type: boolean
+          example: true
+      responses:
+        '200':
+          description: Список заведений
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Merchant' }
+              example:
+                - id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                  name: Сапонит Пицца
+                  isOpen: true
+                - id: 9b2f6a1e-4c3d-4e5f-8a7b-1c2d3e4f5a6b
+                  name: Роллы Мастер
+                  isOpen: false
+        '400': { $ref: '#/components/responses/ValidationError' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/merchants/{merchantId}:
+    get:
+      operationId: getMerchant
+      security: []
+      tags: [Public / Каталог]
+      summary: Карточка заведения
+      parameters: [{ $ref: '#/components/parameters/MerchantId' }]
+      responses:
+        '200':
+          description: Заведение
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Merchant' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/merchants/{merchantId}/menu:
+    get:
+      operationId: getMerchantMenu
+      security: []
+      tags: [Public / Каталог]
+      summary: Меню заведения, сгруппированное по категориям
+      description: |
+        Недоступные позиции (is_available = false) возвращаются с признаком
+        недоступности: клиент показывает их серыми и не даёт добавить в корзину.
+      parameters: [{ $ref: '#/components/parameters/MerchantId' }]
+      responses:
+        '200':
+          description: Меню по категориям
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MenuCategory' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/menu-items:
+    get:
+      operationId: searchMenuItems
+      security: []
+      tags: [Public / Каталог]
+      summary: Поиск блюд по названию
+      description: |
+        Поиск по подстроке названия без учёта регистра по всем заведениям —
+        сценарий «пользователь ищет конкретное блюдо».
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Поисковый запрос (подстрока названия)
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+          example: пепперони
+        - name: merchantId
+          in: query
+          description: Ограничить поиск одним заведением
+          schema: { $ref: '#/components/schemas/Uuid' }
+        - name: limit
+          in: query
+          description: Размер страницы
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Найденные позиции
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MenuItemPublic' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/cart/items:
+    post:
+      operationId: addCartItem
+      tags: [Public / Корзина]
+      summary: Добавить позицию в корзину
+      description: |
+        Корзина привязана к одному заведению. Если в активной корзине уже есть
+        позиции другого заведения — 409 с кодом `cart-merchant-mismatch`:
+        клиент предлагает очистить корзину. Активная корзина создаётся
+        лениво при первом добавлении; пользователь — по X-User-Id.
+      security:
+        - UserIdHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddCartItemRequest' }
+            example: { menuItemId: 6f1a2b3c-4d5e-6f70-8a9b-0c1d2e3f4a5b, quantity: 2 }
+      responses:
+        '201':
+          description: Позиция добавлена, актуальная корзина
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/cart:
+    get:
+      operationId: getCart
+      tags: [Public / Корзина]
+      summary: Текущая корзина
+      description: Если активной корзины нет — возвращается пустая корзина.
+      security:
+        - UserIdHeader: []
+      responses:
+        '200':
+          description: Корзина
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+    delete:
+      operationId: clearCart
+      tags: [Public / Корзина]
+      summary: Очистить корзину
+      security:
+        - UserIdHeader: []
+      responses:
+        '204': { description: Корзина очищена }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/cart/items/{cartItemId}:
+    patch:
+      operationId: updateCartItem
+      security:
+        - UserIdHeader: []
+      tags: [Public / Корзина]
+      summary: Изменить количество позиции
+      parameters:
+        - { $ref: '#/components/parameters/CartItemId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateCartItemRequest' }
+            example: { quantity: 3 }
+      responses:
+        '200':
+          description: Обновлённая корзина
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cart' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+    delete:
+      operationId: deleteCartItem
+      security:
+        - UserIdHeader: []
+      tags: [Public / Корзина]
+      summary: Удалить позицию из корзины
+      parameters:
+        - { $ref: '#/components/parameters/CartItemId' }
+      responses:
+        '204': { description: Позиция удалена }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/cart/checkout:
+    post:
+      operationId: checkoutCart
+      tags: [Public / Корзина]
+      summary: Оформить заказ из корзины
+      description: |
+        В одной транзакции: проверяет, что заведение открыто и позиции доступны,
+        фиксирует снимки цен (цена могла измениться с момента добавления —
+        тогда 409 `price-changed`), создаёт заказ в статусе NEW и запись
+        вебхука order.created. Корзина переводится в SUBMITTED.
+      security:
+        - UserIdHeader: []
+      responses:
+        '201':
+          description: Заказ создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/orders:
+    get:
+      operationId: listOrders
+      tags: [Public / Заказы]
+      summary: Заказы пользователя
+      security:
+        - UserIdHeader: []
+      responses:
+        '200':
+          description: Список заказов (новые сверху)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/orders/{orderId}:
+    get:
+      operationId: getOrder
+      security:
+        - UserIdHeader: []
+      tags: [Public / Заказы]
+      summary: Заказ со статусом
+      description: Клиент опрашивает этот эндпоинт для отслеживания исполнения.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+      responses:
+        '200':
+          description: Заказ
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/orders/{orderId}/cancel:
+    post:
+      operationId: cancelOrder
+      security:
+        - UserIdHeader: []
+      tags: [Public / Заказы]
+      summary: Отменить заказ пользователем
+      description: Возможна только пока заказ не перешёл в READY (и не отменён).
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+      responses:
+        '200':
+          description: Заказ переведён в CANCELLED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/merchant/me:
+    get:
+      operationId: getMerchantMe
+      tags: [Merchant / Профиль]
+      summary: Профиль заведения
+      security:
+        - ApiKeyHeader: []
+      responses:
+        '200':
+          description: Профиль
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MerchantSelf' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+    patch:
+      operationId: updateMerchantMe
+      tags: [Merchant / Профиль]
+      summary: Обновить профиль
+      description: Открытие/закрытие заведения и адрес вебхуков.
+      security:
+        - ApiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MerchantSelfUpdate' }
+            example: { isOpen: true }
+      responses:
+        '200':
+          description: Обновлённый профиль
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MerchantSelf' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/merchant/menu-items:
+    get:
+      operationId: listOwnMenuItems
+      tags: [Merchant / Меню]
+      summary: Свои позиции меню
+      description: Включая архивированные (archivedAt) для полного каталога.
+      security:
+        - ApiKeyHeader: []
+      responses:
+        '200':
+          description: Позиции меню
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/MenuItem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+    post:
+      operationId: createMenuItem
+      tags: [Merchant / Меню]
+      summary: Создать позицию меню
+      security:
+        - ApiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MenuItemCreate' }
+            example:
+              name: Пепперони
+              description: Пикантная пепперони, моцарелла, томатный соус
+              category: Пицца
+              priceMinor: 45900
+      responses:
+        '201':
+          description: Позиция создана
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MenuItem' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/merchant/menu-items/{menuItemId}:
+    patch:
+      operationId: updateMenuItem
+      security:
+        - ApiKeyHeader: []
+      tags: [Merchant / Меню]
+      summary: Обновить позицию
+      description: |
+        Частичное обновление. Сценарий «блюдо закончилось»:
+        `{ "isAvailable": false }` — позиция тут же уходит из выдачи
+        для добавления в корзину.
+      parameters:
+        - { $ref: '#/components/parameters/MenuItemId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MenuItemUpdate' }
+            example: { isAvailable: false }
+      responses:
+        '200':
+          description: Обновлённая позиция
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MenuItem' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+    delete:
+      operationId: archiveMenuItem
+      security:
+        - ApiKeyHeader: []
+      tags: [Merchant / Меню]
+      summary: Архивировать позицию (soft delete)
+      description: |
+        Позиция скрывается из каталога, но остаётся в БД: история заказов
+        ссылается на неё по id, а order_items хранит снимки. Физического
+        удаления в API нет.
+      parameters:
+        - { $ref: '#/components/parameters/MenuItemId' }
+      responses:
+        '204': { description: Позиция архивирована }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/merchant/orders:
+    get:
+      operationId: listMerchantOrders
+      security:
+        - ApiKeyHeader: []
+      tags: [Merchant / Заказы]
+      summary: Заказы заведения
+      description: |
+        Основной источник для UI заведения и фолбэк-канал интеграции:
+        опрос `?status=NEW` подхватывает заказы, чей вебхук не доставлен.
+      parameters:
+        - name: status
+          in: query
+          description: Фильтр по статусу
+          schema: { $ref: '#/components/schemas/OrderStatus' }
+        - name: limit
+          in: query
+          description: Размер страницы
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Заказы (новые сверху)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/merchant/orders/{orderId}:
+    get:
+      operationId: getMerchantOrder
+      security:
+        - ApiKeyHeader: []
+      tags: [Merchant / Заказы]
+      summary: Детали заказа
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+      responses:
+        '200':
+          description: Заказ
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /api/v1/merchant/orders/{orderId}/status:
+    post:
+      operationId: changeOrderStatus
+      security:
+        - ApiKeyHeader: []
+      tags: [Merchant / Заказы]
+      summary: Сменить статус заказа
+      description: |
+        Допустимые переходы (валидируются на платформе):
+
+        * NEW → ACCEPTED, CANCELLED (с причиной)
+        * ACCEPTED → COOKING, CANCELLED (с причиной)
+        * COOKING → READY
+        * READY → DELIVERED
+
+        Нарушение перехода — 409 `invalid-transition`.
+      parameters:
+        - { $ref: '#/components/parameters/OrderId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderStatusChangeRequest' }
+            example: { status: ACCEPTED }
+      responses:
+        '200':
+          description: Заказ в новом статусе
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /internal/v1/merchants/register:
+    post:
+      operationId: registerMerchant
+      tags: [Internal]
+      summary: Регистрация заведения (onboarding)
+      description: |
+        Закрытый доступ «некоторому списку заведений»: доступ к регистрации —
+        по внутреннему токену платформы. Идемпотентно по registrationToken:
+        повторный вызов возвращает ключ существующего заведения, что позволяет
+        демо-сервису безопасно рестартовать.
+      security:
+        - InternalTokenHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterMerchantRequest' }
+      responses:
+        '201':
+          description: Заведение зарегистрировано (или уже существовало)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegisterMerchantResponse' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        default: { $ref: '#/components/responses/UnexpectedError' }
+
+  /webhooks/orders:
+    post:
+      operationId: receiveOrderWebhook
+      security: []
+      tags: [Webhook]
+      summary: Вебхук о событии заказа (на стороне заведения)
+      description: |
+        Платформа вызывает POST {callback_url}/webhooks/orders при событиях
+        заказа. Доставка at-least-once (ретраи с экспоненциальным backoff),
+        поэтому заведение обязано обрабатывать событие идемпотентно по
+        eventId. Недоставленное событие не теряет заказ: заведение подхватит
+        его опросом GET /api/v1/merchant/orders?status=NEW.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookOrderEvent' }
+      responses:
+        '2xx':
+          description: Событие принято (любой код 2xx останавливает ретраи)
+        '400':
+          description: Некорректный формат события (платформа повторит доставку)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        default:
+          description: Ошибка — платформа повторит доставку по backoff
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+components:
+  securitySchemes:
+    UserIdHeader:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: |
+        Идентификатор пользователя (UUID). В MVP генерируется веб-клиентом;
+        в продакшене заменяется токеном авторизации Авито без изменения схемы API.
+    ApiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: Ключ заведения, выданный при регистрации.
+    InternalTokenHeader:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+      description: Внутренний токен платформы (onboarding заведений).
+  parameters:
+    MerchantId:
+      name: merchantId
+      in: path
+      required: true
+      description: Идентификатор заведения
+      schema: { $ref: '#/components/schemas/Uuid' }
+    MenuItemId:
+      name: menuItemId
+      in: path
+      required: true
+      description: Идентификатор позиции меню
+      schema: { $ref: '#/components/schemas/Uuid' }
+    CartItemId:
+      name: cartItemId
+      in: path
+      required: true
+      description: Идентификатор позиции корзины
+      schema: { $ref: '#/components/schemas/Uuid' }
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      description: Идентификатор заказа
+      schema: { $ref: '#/components/schemas/Uuid' }
+
+  responses:
+    Unauthorized:
+      description: Отсутствует или неверный заголовок аутентификации
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            type: https://avito-kitchen.example/problems/unauthorized
+            title: Не авторизован
+            status: 401
+    NotFound:
+      description: Объект не найден
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            type: https://avito-kitchen.example/problems/not-found
+            title: Не найдено
+            status: 404
+    Conflict:
+      description: |
+        Конфликт бизнес-правил: cart-merchant-mismatch, price-changed,
+        item-unavailable, merchant-closed, invalid-transition.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            type: https://avito-kitchen.example/problems/price-changed
+            title: Цена позиции изменилась
+            status: 409
+            detail: "Позиция «Пепперони»: было 45900, стало 47900"
+    ValidationError:
+      description: Некорректное тело запроса
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnexpectedError:
+      description: Внутренняя ошибка
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Uuid:
+      type: string
+      format: uuid
+      description: UUID v4
+      example: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+
+    Error:
+      type: object
+      description: Ошибка в формате RFC 7807 (application/problem+json)
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Идентификатор типа проблемы
+          example: https://avito-kitchen.example/problems/price-changed
+        title:
+          type: string
+          description: Краткое описание
+        status:
+          type: integer
+          description: HTTP-код
+        detail:
+          type: string
+          description: Подробности (человекочитаемо)
+        instance:
+          type: string
+          format: uri
+          description: Экземпляр ошибки (путь запроса)
+      required: [type, title, status]
+
+    Merchant:
+      type: object
+      description: Заведение в публичном каталоге
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name:
+          type: string
+          description: Название заведения
+          example: Сапонит Пицца
+        isOpen:
+          type: boolean
+          description: Принимает ли заведение заказы сейчас
+      required: [id, name, isOpen]
+
+    MerchantSelf:
+      type: object
+      description: Профиль заведения для самого заведения (X-Api-Key)
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        name:
+          type: string
+          example: Сапонит Пицца
+        isOpen:
+          type: boolean
+        callbackUrl:
+          oneOf:
+            - type: string
+              format: uri
+            - type: 'null'
+          description: Адрес вебхуков платформы (base URL)
+          example: http://merchant-demo:8081
+        createdAt: { $ref: '#/components/schemas/CreatedAt' }
+      required: [id, name, isOpen, callbackUrl, createdAt]
+
+    MerchantSelfUpdate:
+      type: object
+      description: Частичное обновление профиля заведения
+      properties:
+        isOpen:
+          type: boolean
+          description: Открыть/закрыть приём заказов
+        callbackUrl:
+          oneOf:
+            - type: string
+              format: uri
+            - type: 'null'
+          description: Новый адрес вебхуков (null — отключить вебхуки)
+      minProperties: 1
+
+    MenuCategory:
+      type: object
+      description: Категория меню с позициями
+      properties:
+        category:
+          type: string
+          example: Пицца
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MenuItemPublic' }
+      required: [category, items]
+
+    MenuItemPublic:
+      type: object
+      description: Позиция меню в публичном каталоге
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        merchantId: { $ref: '#/components/schemas/Uuid' }
+        name:
+          type: string
+          example: Пепперони
+        description:
+          type: string
+          example: Пикантная пепперони, моцарелла, томатный соус
+        category:
+          type: string
+          example: Пицца
+        priceMinor:
+          type: integer
+          description: Цена в копейках
+          example: 45900
+        isAvailable:
+          type: boolean
+          description: Доступна ли для заказа
+          example: true
+      required: [id, merchantId, name, description, category, priceMinor, isAvailable]
+
+    MenuItem:
+      allOf:
+        - $ref: '#/components/schemas/MenuItemPublic'
+        - type: object
+          description: Позиция меню в представлении заведения
+          properties:
+            createdAt: { $ref: '#/components/schemas/CreatedAt' }
+            updatedAt: { $ref: '#/components/schemas/UpdatedAt' }
+            archivedAt:
+              oneOf:
+                - type: string
+                  format: date-time
+                - type: 'null'
+              description: Момент архивации (soft delete); null — активна
+          required: [createdAt, updatedAt, archivedAt]
+
+    MenuItemCreate:
+      type: object
+      description: Создание позиции меню
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: Пепперони
+        description:
+          type: string
+          maxLength: 2000
+          default: ''
+        category:
+          type: string
+          maxLength: 100
+          default: Прочее
+          example: Пицца
+        priceMinor:
+          type: integer
+          minimum: 0
+          description: Цена в копейках
+          example: 45900
+        isAvailable:
+          type: boolean
+          default: true
+      required: [name, priceMinor]
+
+    MenuItemUpdate:
+      type: object
+      description: Частичное обновление позиции меню
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        category: { type: string, maxLength: 100 }
+        priceMinor: { type: integer, minimum: 0 }
+        isAvailable: { type: boolean }
+      minProperties: 1
+
+    AddCartItemRequest:
+      type: object
+      description: Добавление позиции в корзину
+      properties:
+        menuItemId: { $ref: '#/components/schemas/Uuid' }
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+          example: 2
+      required: [menuItemId, quantity]
+
+    UpdateCartItemRequest:
+      type: object
+      description: Изменение количества позиции в корзине
+      properties:
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+          example: 3
+      required: [quantity]
+
+    CartItem:
+      type: object
+      description: Позиция в корзине со снимком данных позиции меню
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        menuItemId: { $ref: '#/components/schemas/Uuid' }
+        name:
+          type: string
+          example: Пепперони
+        priceMinor:
+          type: integer
+          description: Текущая цена позиции в копейках
+          example: 45900
+        quantity:
+          type: integer
+          example: 2
+        isAvailable:
+          type: boolean
+          description: Актуальная доступность (для предупреждения до checkout)
+          example: true
+      required: [id, menuItemId, name, priceMinor, quantity, isAvailable]
+
+    Cart:
+      type: object
+      description: Активная корзина пользователя
+      properties:
+        merchant:
+          oneOf:
+            - $ref: '#/components/schemas/Merchant'
+            - type: 'null'
+          description: Заведение корзины (null — корзина пуста)
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CartItem' }
+        totalMinor:
+          type: integer
+          description: Сумма корзины в копейках
+          example: 91800
+      required: [merchant, items, totalMinor]
+
+    OrderStatus:
+      type: string
+      description: Статус заказа
+      enum: [NEW, ACCEPTED, COOKING, READY, DELIVERED, CANCELLED]
+
+    OrderItem:
+      type: object
+      description: Позиция заказа со снимком на момент оформления
+      properties:
+        menuItemId: { $ref: '#/components/schemas/Uuid' }
+        name:
+          type: string
+          description: Снимок названия
+          example: Пепперони
+        priceMinor:
+          type: integer
+          description: Снимок цены в копейках на момент заказа
+          example: 45900
+        quantity:
+          type: integer
+          example: 2
+      required: [menuItemId, name, priceMinor, quantity]
+
+    Order:
+      type: object
+      description: Заказ
+      properties:
+        id: { $ref: '#/components/schemas/Uuid' }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        merchant: { $ref: '#/components/schemas/Merchant' }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderItem' }
+        totalMinor:
+          type: integer
+          description: Итоговая сумма в копейках
+          example: 91800
+        cancelReason:
+          oneOf:
+            - type: string
+            - type: 'null'
+          description: Причина отмены (заполняется заведением), null — заказ не отменён
+        createdAt: { $ref: '#/components/schemas/CreatedAt' }
+        updatedAt: { $ref: '#/components/schemas/UpdatedAt' }
+      required: [id, status, merchant, items, totalMinor, cancelReason, createdAt, updatedAt]
+
+    OrderStatusChangeRequest:
+      type: object
+      description: Смена статуса заказа заведением
+      properties:
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        cancelReason:
+          type: string
+          maxLength: 1000
+          description: Обязателен при переходе в CANCELLED
+          example: Закончилась моцарелла
+      required: [status]
+
+    RegisterMerchantRequest:
+      type: object
+      description: Регистрация заведения
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: Сапонит Пицца
+        registrationToken:
+          type: string
+          minLength: 8
+          description: |
+            Уникальный токен заведения, выданный платформой вне API.
+            Идемпотентный ключ регистрации.
+          example: saponite-pizza-demo-token
+        callbackUrl:
+          type: string
+          format: uri
+          description: Базовый URL заведения для вебхуков
+          example: http://merchant-demo:8081
+      required: [name, registrationToken]
+
+    RegisterMerchantResponse:
+      type: object
+      description: Результат регистрации
+      properties:
+        merchantId: { $ref: '#/components/schemas/Uuid' }
+        apiKey:
+          type: string
+          description: Ключ Merchant API (возвращается только при регистрации)
+        name:
+          type: string
+          example: Сапонит Пицца
+        existed:
+          type: boolean
+          description: true — заведение уже было зарегистрировано, ключ выдан повторно
+          example: false
+      required: [merchantId, apiKey, name, existed]
+
+    WebhookEventName:
+      type: string
+      description: Тип события
+      enum: [ORDER_CREATED, ORDER_STATUS_CHANGED]
+
+    WebhookOrderEvent:
+      type: object
+      description: Событие заказа, доставляемое платформой в заведение
+      properties:
+        eventId: { $ref: '#/components/schemas/Uuid' }
+        event: { $ref: '#/components/schemas/WebhookEventName' }
+        occurredAt:
+          type: string
+          format: date-time
+          description: Момент события на платформе
+        order: { $ref: '#/components/schemas/Order' }
+      required: [eventId, event, occurredAt, order]
+
+    CreatedAt:
+      type: string
+      format: date-time
+      description: Момент создания
+    UpdatedAt:
+      type: string
+      format: date-time
+      description: Момент последнего обновления

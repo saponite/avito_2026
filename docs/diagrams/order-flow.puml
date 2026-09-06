@@ -1,0 +1,61 @@
+@startuml order-flow
+title Жизненный цикл заказа: web-клиент ↔ платформа ↔ заведение
+
+participant "Web-клиент" as W
+participant "Платформа\nPublic / Merchant API" as P
+database "PostgreSQL" as DB
+participant "Webhook\nDispatcher" as D
+participant "Сервис заведения\n(демо)" as M
+
+== Checkout (синхронно) ==
+
+W -> P: POST /api/v1/cart/checkout
+activate P
+P -> DB: BEGIN
+P -> DB: INSERT orders (status = NEW),\norder_items (снимки цен),\nwebhook_deliveries (event = order.created)
+P -> DB: COMMIT
+activate DB
+DB --> P: order_id
+deactivate DB
+P --> W: 201 Created { orderId, status: NEW }
+deactivate P
+
+== Доставка события (асинхронно, outbox) ==
+
+D -> DB: SELECT deliveries WHERE next_attempt_at <= now()
+activate DB
+DB --> D: order.created
+deactivate DB
+D -> M: POST {callback_url} { orderId, event }
+activate M
+M -> M: идемпотентная обработка\nпо (orderId, event)
+M --> D: 200 OK
+D -> DB: UPDATE deliveries SET delivered_at
+deactivate M
+
+== Исполнение (заведение ведёт заказ) ==
+
+M -> P: POST /merchant/orders/{id}/status → ACCEPTED
+activate P
+P -> DB: UPDATE orders\n(валидированный переход NEW→ACCEPTED)
+P --> M: 200 OK
+deactivate P
+M -> P: → COOKING
+M -> P: → READY
+M -> P: → DELIVERED
+
+W -> P: GET /api/v1/orders/{id} (polling статуса)
+activate P
+P --> W: текущий статус
+deactivate P
+
+note over D, M
+  Failure path: таймаут вебхука → ретраи
+  с экспоненциальным backoff →
+  заведение подхватывает заказ фолбэком:
+  GET /merchant/orders?status=NEW.
+  Дубликаты исключаются идемпотентностью
+  по (orderId, event)
+end note
+
+@enduml

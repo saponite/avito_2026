@@ -1,0 +1,51 @@
+@startuml cjm-merchant
+title CJM заведения: работа через «Авито.Кухню»
+
+start
+:Сервис заведения запускается\n(вместе с платформой, Docker Compose);
+
+partition "Онбординг (однократно)" #E8F4FD {
+  :Регистрируется на платформе\n«POST /internal/v1/merchants/register»\nидемпотентно по registration_token;
+  :Получает merchant_id и api_key\n(закрытый доступ к Merchant API);
+  :Публикует меню из своего каталога\n«POST /api/v1/merchant/menu-items»;
+  :Открывает заведение\n«PATCH /api/v1/merchant/me» { is_open: true };
+}
+
+repeat
+  partition "Управление меню" #E8F4FD {
+    if (Блюдо закончилось?) then (да)
+      :Помечает позицию недоступной\n«PATCH /menu-items/{id}»\n{ is_available: false };
+      note right
+        Пользователь сразу видит
+        позицию недоступной —
+        нельзя добавить в корзину
+      end note
+    else (нет)
+      :Обновляет цены и состав\nCRUD «/api/v1/merchant/menu-items»;
+    endif
+  }
+
+  partition "Приём и исполнение заказа" #FDF6E3 {
+    :Получает новый заказ:\nвебхук order.created (основной канал)\nили фолбэк-опрос\n«GET /merchant/orders?status=NEW»;
+    :Смотрит состав, сумму, snapshots позиций;
+
+    if (Может выполнить заказ?) then (да)
+      :Принимает\n«POST /merchant/orders/{id}/status»\n→ ACCEPTED;
+      :Готовит → COOKING;
+      :Передаёт в доставку → READY;
+      :Курьер доставил → DELIVERED;
+    else (нет — отмена возможна до COOKING)
+      :Отменяет с причиной\n«POST /merchant/orders/{id}/status»\n→ CANCELLED { reason };
+      note right
+        Пользователь видит причину
+        отмены в карточке заказа
+      end note
+    endif
+  }
+repeat while (Продолжает работу?) is (да)
+-> нет;
+
+:Закрывает заведение\n«PATCH /api/v1/merchant/me» { is_open: false };
+stop
+
+@enduml

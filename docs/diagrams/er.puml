@@ -1,0 +1,123 @@
+@startuml er
+title Схема БД платформы «Авито.Кухня» (PostgreSQL)
+
+hide circle
+skinparam linetype ortho
+
+entity "users" as users {
+  * id : uuid <<PK>>
+  --
+  external_id : text <<UNIQUE, NULL>>
+  created_at : timestamptz
+}
+
+entity "merchants" as merchants {
+  * id : uuid <<PK>>
+  --
+  name : text
+  registration_token : text <<UNIQUE>>
+  api_key : text <<UNIQUE>>
+  callback_url : text <<NULL>>
+  is_open : boolean
+  created_at : timestamptz
+  updated_at : timestamptz
+}
+
+entity "menu_items" as menu_items {
+  * id : uuid <<PK>>
+  --
+  * merchant_id : uuid <<FK merchants>>
+  name : text
+  description : text
+  category : text
+  price_minor : bigint
+  is_available : boolean
+  created_at : timestamptz
+  updated_at : timestamptz
+}
+
+entity "carts" as carts {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK users>>
+  * merchant_id : uuid <<FK merchants>>
+  status : cart_status
+  created_at : timestamptz
+  updated_at : timestamptz
+}
+
+entity "cart_items" as cart_items {
+  * id : uuid <<PK>>
+  --
+  * cart_id : uuid <<FK carts>>
+  * menu_item_id : uuid <<FK menu_items>>
+  quantity : integer
+}
+
+entity "orders" as orders {
+  * id : uuid <<PK>>
+  --
+  * user_id : uuid <<FK users>>
+  * merchant_id : uuid <<FK merchants>>
+  status : order_status
+  total_minor : bigint
+  cancel_reason : text <<NULL>>
+  created_at : timestamptz
+  updated_at : timestamptz
+}
+
+entity "order_items" as order_items {
+  * id : uuid <<PK>>
+  --
+  * order_id : uuid <<FK orders>>
+  * menu_item_id : uuid <<FK menu_items>>
+  name_snapshot : text
+  price_minor_snapshot : bigint
+  quantity : integer
+}
+
+entity "webhook_deliveries" as webhook_deliveries {
+  * id : uuid <<PK>>
+  --
+  * order_id : uuid <<FK orders>>
+  event : text
+  attempt_count : integer
+  next_attempt_at : timestamptz
+  delivered_at : timestamptz <<NULL>>
+  last_error : text <<NULL>>
+}
+
+users ||--o{ carts
+users ||--o{ orders
+merchants ||--o{ menu_items
+merchants ||--o{ carts
+merchants ||--o{ orders
+carts ||--o{ cart_items
+menu_items ||--o{ cart_items
+orders ||--o{ order_items
+menu_items ||--o{ order_items
+orders ||--o{ webhook_deliveries
+
+note bottom of cart_items
+  UNIQUE (cart_id, menu_item_id)
+end note
+
+note bottom of carts
+  Одна активная корзина (status = active)
+  на пользователя; корзина привязана
+  к одному заведению
+end note
+
+note bottom of order_items
+  Снимки названия и цены на момент
+  заказа: изменение меню не влияет
+  на уже созданные заказы
+end note
+
+note bottom of users
+  external_id — задел под авторизацию
+  Авито; в MVP пользователь создаётся
+  лениво по X-User-Id
+end note
+
+@enduml

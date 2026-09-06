@@ -1,0 +1,28 @@
+@startuml c4-l2
+title C4 Level 2: контейнеры системы «Авито.Кухня» (MVP)
+!include <C4/C4_Container>
+
+Person(user, "Пользователь", "Заказывает еду с веб-клиента (авторизация вне MVP)")
+Person(merchantStaff, "Заведение", "Ресторан / кафе / магазин, принимающий заказы через площадку")
+
+System_Boundary(kitchen, "Авито.Кухня") {
+  Container(webapi, "Public API", "Go", "Каталог заведений и меню, поиск блюд, корзина, заказы пользователя. Идентификация по X-User-Id")
+  Container(merchantapi, "Merchant API", "Go", "Закрытый API заведений (X-Api-Key): меню, заказы, смена статусов. Внутренний эндпоинт регистрации /internal/v1 (X-Internal-Token)")
+  Container(dispatcher, "Webhook Dispatcher", "Go", "Фоновый воркер: транзакционный outbox, доставка order-событий заведениям, ретраи с backoff, at-least-once")
+  ContainerDb(db, "Kitchen DB", "PostgreSQL 16", "Единое хранилище: пользователи, заведения, меню, корзины, заказы, очередь вебхуков")
+}
+
+System_Boundary(demo, "Демо-заведение (тот же репозиторий)") {
+  Container(demosvc, "Demo Merchant Service", "Go", "Пример интеграции заведения: регистрируется при старте, публикует seed-меню, принимает вебхуки (идемпотентно), симулирует кухню таймерами")
+}
+
+Rel(user, webapi, "REST /api/v1", "HTTPS")
+Rel(merchantStaff, merchantapi, "REST /api/v1/merchant", "HTTPS + X-Api-Key")
+Rel(demosvc, merchantapi, "Регистрация, публикация меню, заказы, статусы", "HTTPS")
+Rel(webapi, db, "Чтение каталога, запись корзин и заказов", "PostgreSQL wire")
+Rel(merchantapi, db, "Меню, заказы, валидация переходов статусов", "PostgreSQL wire")
+Rel(dispatcher, db, "Outbox: webhook_deliveries", "PostgreSQL wire")
+Rel(dispatcher, demosvc, "order.created / order.status_changed", "HTTPS webhook")
+
+SHOW_LEGEND()
+@enduml
