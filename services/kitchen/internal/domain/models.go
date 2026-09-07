@@ -20,6 +20,16 @@ var (
 	// ErrItemUnavailable — позиция меню недоступна или заархивирована
 	// (409 item-unavailable).
 	ErrItemUnavailable = errors.New("item unavailable")
+	// ErrCartEmpty — checkout пустой корзины (409 cart-empty).
+	ErrCartEmpty = errors.New("cart empty")
+	// ErrPriceChanged — цена позиции изменилась с момента добавления
+	// в корзину (409 price-changed).
+	ErrPriceChanged = errors.New("price changed")
+	// ErrMerchantClosed — заведение закрыто (409 merchant-closed).
+	ErrMerchantClosed = errors.New("merchant closed")
+	// ErrInvalidTransition — недопустимый переход статуса заказа
+	// (409 invalid-transition).
+	ErrInvalidTransition = errors.New("invalid status transition")
 )
 
 // Merchant — заведение в публичном каталоге.

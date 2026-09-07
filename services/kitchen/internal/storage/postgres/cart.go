@@ -65,13 +65,14 @@ func (s *CartStore) AddItem(ctx context.Context, userID, menuItemID uuid.UUID, q
 
 	var (
 		itemMerchantID uuid.UUID
+		itemPrice      int64
 		available      bool
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT merchant_id, is_available
+		SELECT merchant_id, price_minor, is_available
 		FROM menu_items
 		WHERE id = $1 AND archived_at IS NULL`, menuItemID).
-		Scan(&itemMerchantID, &available)
+		Scan(&itemMerchantID, &itemPrice, &available)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Cart{}, domain.ErrNotFound
 	}
@@ -87,13 +88,17 @@ func (s *CartStore) AddItem(ctx context.Context, userID, menuItemID uuid.UUID, q
 		return domain.Cart{}, err
 	}
 
-	// Повторное добавление той же позиции увеличивает количество.
+	// Повторное добавление той же позиции увеличивает количество
+	// и обновляет снимок цены: пользователь увидел актуальную цену
+	// в каталоге/корзине — повторное добавление подтверждает её.
+	// Checkout сравнит снимок с текущей ценой (см. 000002_cart_price_snapshot).
 	_, err = tx.Exec(ctx, `
-		INSERT INTO cart_items (cart_id, menu_item_id, quantity)
-		VALUES ($1, $2, $3)
+		INSERT INTO cart_items (cart_id, menu_item_id, quantity, price_minor_at_add)
+		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (cart_id, menu_item_id)
-		DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity`,
-		cartID, menuItemID, quantity)
+		DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity,
+		              price_minor_at_add = EXCLUDED.price_minor_at_add`,
+		cartID, menuItemID, quantity, itemPrice)
 	if err != nil {
 		return domain.Cart{}, fmt.Errorf("upsert cart item: %w", err)
 	}

@@ -671,7 +671,8 @@ components:
     Conflict:
       description: |
         Конфликт бизнес-правил: cart-merchant-mismatch, price-changed,
-        item-unavailable, merchant-closed, invalid-transition.
+        item-unavailable, merchant-closed, invalid-transition, cart-empty
+        (checkout пустой корзины).
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Error' }

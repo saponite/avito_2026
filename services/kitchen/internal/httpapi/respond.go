@@ -18,6 +18,10 @@ const (
 
 	problemTypeMerchantMismatch = problemTypeBase + "cart-merchant-mismatch"
 	problemTypeItemUnavailable  = problemTypeBase + "item-unavailable"
+	problemTypeCartEmpty        = problemTypeBase + "cart-empty"
+	problemTypePriceChanged     = problemTypeBase + "price-changed"
+	problemTypeMerchantClosed   = problemTypeBase + "merchant-closed"
+	problemTypeBadTransition    = problemTypeBase + "invalid-transition"
 )
 
 // problem — тело ошибки в формате RFC 7807.
@@ -62,6 +66,20 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrItemUnavailable):
 		writeProblem(w, http.StatusConflict, problemTypeItemUnavailable,
 			"Позиция недоступна", "Заведение выключило позицию из заказа")
+	case errors.Is(err, domain.ErrCartEmpty):
+		writeProblem(w, http.StatusConflict, problemTypeCartEmpty,
+			"Корзина пуста", "Добавьте позиции в корзину перед оформлением заказа")
+	case errors.Is(err, domain.ErrPriceChanged):
+		writeProblem(w, http.StatusConflict, problemTypePriceChanged,
+			"Цена позиции изменилась",
+			"Цена изменилась с момента добавления в корзину: проверьте корзину и добавьте позицию заново")
+	case errors.Is(err, domain.ErrMerchantClosed):
+		writeProblem(w, http.StatusConflict, problemTypeMerchantClosed,
+			"Заведение закрыто", "Повторите оформление, когда заведение откроется")
+	case errors.Is(err, domain.ErrInvalidTransition):
+		writeProblem(w, http.StatusConflict, problemTypeBadTransition,
+			"Недопустимый переход статуса",
+			"Заказ нельзя отменить в текущем статусе")
 	default:
 		writeProblem(w, http.StatusInternalServerError, problemTypeInternal,
 			"Внутренняя ошибка", "")

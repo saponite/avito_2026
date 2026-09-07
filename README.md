@@ -6,11 +6,12 @@
 
 > **Статус репозитория:** этап «Архитектура» завершён (CJM, C4, ER-диаграммы,
 > OpenAPI 3.1, SQL-миграции). Реализация начата: сервис `kitchen` запускается,
-> применяет миграции и обслуживает **каталог** (заведения, меню, поиск)
-> и **корзину** (добавление/изменение/удаление позиций, конфликт заведений
-> 409, ленивое создание пользователя по X-User-Id) — см. раздел
-> [Запуск](#запуск). Заказы, Merchant API и демо-заведение — по плану
-> [docs/PLAN.md](docs/PLAN.md).
+> применяет миграции и обслуживает **каталог** (заведения, меню, поиск),
+> **корзину** (добавление/изменение/удаление позиций, конфликт заведений
+> 409, ленивое создание пользователя по X-User-Id) и **заказы**
+> (checkout с проверками в одной транзакции, снимки цен, отмена до READY) —
+> см. раздел [Запуск](#запуск). Merchant API, вебхук-диспетчер и
+> демо-заведение — по плану [docs/PLAN.md](docs/PLAN.md).
 
 **Интерактивная диаграмма архитектуры (CloudArch):**
 https://web.cloud-arch.ru/v/avito-kitchen-mvp — топология с тремя проигрываемыми
@@ -209,6 +210,12 @@ curl -s -X POST localhost:8080/api/v1/cart/items \
   -d '{"menuItemId": "<uuid>", "quantity": 2}'        # 201 + корзина
 curl -s localhost:8080/api/v1/cart -H 'X-User-Id: <uuid>'
 curl -s -X DELETE localhost:8080/api/v1/cart -H 'X-User-Id: <uuid>'   # 204
+
+# Заказы: checkout создаёт заказ NEW (409 при изменении цены/закрытом
+# заведении/недоступной позиции), дальше — список и отмена до READY
+curl -s -X POST localhost:8080/api/v1/cart/checkout -H 'X-User-Id: <uuid>'   # 201
+curl -s localhost:8080/api/v1/orders -H 'X-User-Id: <uuid>'
+curl -s -X POST localhost:8080/api/v1/orders/<orderId>/cancel -H 'X-User-Id: <uuid>'
 ```
 
 Конфигурация — переменные окружения (`internal/config`): `KITCHEN_HTTP_ADDR`
