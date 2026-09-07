@@ -79,7 +79,7 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrInvalidTransition):
 		writeProblem(w, http.StatusConflict, problemTypeBadTransition,
 			"Недопустимый переход статуса",
-			"Заказ нельзя отменить в текущем статусе")
+			"Переход в запрошенный статус из текущего невозможен (см. статусную модель)")
 	default:
 		writeProblem(w, http.StatusInternalServerError, problemTypeInternal,
 			"Внутренняя ошибка", "")

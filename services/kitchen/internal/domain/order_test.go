@@ -25,3 +25,51 @@ func TestCanUserCancel(t *testing.T) {
 		})
 	}
 }
+
+// Правило: заведение ведёт заказ по happy path; отказ — только до готовки.
+func TestCanMerchantTransition(t *testing.T) {
+	tests := []struct {
+		from, to OrderStatus
+		want     bool
+	}{
+		{StatusNew, StatusAccepted, true},
+		{StatusNew, StatusCancelled, true},
+		{StatusNew, StatusCooking, false},   // пропуск шага
+		{StatusNew, StatusDelivered, false}, // «доставить» непринятый заказ
+		{StatusAccepted, StatusCooking, true},
+		{StatusAccepted, StatusCancelled, true},
+		{StatusCooking, StatusReady, true},
+		{StatusCooking, StatusCancelled, false}, // готовим — поздно отменять
+		{StatusReady, StatusDelivered, true},
+		{StatusReady, StatusCancelled, false},
+		{StatusDelivered, StatusNew, false},
+		{StatusCancelled, StatusAccepted, false},
+		{StatusNew, StatusNew, false}, // в тот же статус не переходим
+		{OrderStatus("UNKNOWN"), StatusAccepted, false},
+	}
+
+	for _, tt := range tests {
+		name := string(tt.from) + "→" + string(tt.to)
+		t.Run(name, func(t *testing.T) {
+			if got := CanMerchantTransition(tt.from, tt.to); got != tt.want {
+				t.Fatalf("CanMerchantTransition(%s) = %v, хочу %v", name, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOrderStatusValid(t *testing.T) {
+	for _, s := range []OrderStatus{
+		StatusNew, StatusAccepted, StatusCooking,
+		StatusReady, StatusDelivered, StatusCancelled,
+	} {
+		if !s.Valid() {
+			t.Errorf("Valid(%s) = false, хочу true", s)
+		}
+	}
+	for _, s := range []OrderStatus{"", "new", "UNKNOWN", "ACCEPTED "} {
+		if s.Valid() {
+			t.Errorf("Valid(%q) = true, хочу false", s)
+		}
+	}
+}

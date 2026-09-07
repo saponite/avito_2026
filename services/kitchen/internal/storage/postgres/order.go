@@ -214,37 +214,12 @@ func (s *OrderStore) ListOrders(ctx context.Context, userID uuid.UUID) ([]domain
 // GetOrder возвращает заказ пользователя. Чужой заказ эквивалентен
 // отсутствующему — без утечки факта существования.
 func (s *OrderStore) GetOrder(ctx context.Context, userID, orderID uuid.UUID) (domain.Order, error) {
-	var o domain.Order
-	err := s.pool.QueryRow(ctx, `
-		SELECT o.id, o.status, o.total_minor, o.cancel_reason,
-		       o.created_at, o.updated_at,
-		       m.id, m.name, m.is_open
-		FROM orders o
-		JOIN merchants m ON m.id = o.merchant_id
-		WHERE o.id = $1 AND o.user_id = $2`, orderID, userID).Scan(
-		&o.ID, &o.Status, &o.TotalMinor, &o.CancelReason,
-		&o.CreatedAt, &o.UpdatedAt,
-		&o.Merchant.ID, &o.Merchant.Name, &o.Merchant.IsOpen)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.Order{}, domain.ErrNotFound
-	}
-	if err != nil {
-		return domain.Order{}, fmt.Errorf("get order: %w", err)
-	}
-
-	items, err := orderItemsByIDs(ctx, s.pool, []uuid.UUID{o.ID})
-	if err != nil {
-		return domain.Order{}, err
-	}
-	o.Items = items[o.ID]
-	if o.Items == nil {
-		o.Items = []domain.OrderItem{}
-	}
-	return o, nil
+	return s.getOrder(ctx, "o.id = $1 AND o.user_id = $2", orderID, userID)
 }
 
 // CancelOrder отменяет заказ пользователем (до READY) с блокировкой строки:
-// параллельная смена статуса заведением не потеряется.
+// параллельная смена статуса заведением не потеряется. В той же транзакции
+// пишет ORDER_STATUS_CHANGED в outbox — заведение узнаёт об отмене вебхуком.
 func (s *OrderStore) CancelOrder(ctx context.Context, userID, orderID uuid.UUID) (domain.Order, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -272,13 +247,162 @@ func (s *OrderStore) CancelOrder(ctx context.Context, userID, orderID uuid.UUID)
 		return domain.Order{}, fmt.Errorf("cancel order: %w", err)
 	}
 
+	// Outbox: заведение узнаёт об отмене вебхуком ORDER_STATUS_CHANGED.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO webhook_deliveries (order_id, event)
+		VALUES ($1, 'ORDER_STATUS_CHANGED')`, orderID); err != nil {
+		return domain.Order{}, fmt.Errorf("insert webhook delivery: %w", err)
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Order{}, fmt.Errorf("commit: %w", err)
 	}
 	return s.GetOrder(ctx, userID, orderID)
 }
 
-// scanOrderRow разбирает строку заказа с данными заведения.
+// ListMerchantOrders возвращает заказы заведения (новые сверху).
+// status=nil — все статусы; фолбэк-канал Merchant API: опрос ?status=NEW
+// подхватывает заказы, чей вебхук не дошёл. Индекс (merchant_id, status).
+func (s *OrderStore) ListMerchantOrders(
+	ctx context.Context,
+	merchantID uuid.UUID,
+	status *domain.OrderStatus,
+	limit int,
+) ([]domain.Order, error) {
+	query := `
+		SELECT o.id, o.status, o.total_minor, o.cancel_reason,
+		       o.created_at, o.updated_at,
+		       m.id, m.name, m.is_open
+		FROM orders o
+		JOIN merchants m ON m.id = o.merchant_id
+		WHERE o.merchant_id = $1`
+	args := []any{merchantID}
+	if status != nil {
+		args = append(args, *status)
+		query += fmt.Sprintf(" AND o.status = $%d::order_status", len(args))
+	}
+	args = append(args, limit)
+	query += fmt.Sprintf(" ORDER BY o.created_at DESC LIMIT $%d", len(args))
+
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list merchant orders: %w", err)
+	}
+	defer rows.Close()
+
+	orders := []domain.Order{}
+	ids := make([]uuid.UUID, 0, limit)
+	for rows.Next() {
+		var o domain.Order
+		if err := scanOrderRow(rows, &o); err != nil {
+			return nil, err
+		}
+		orders = append(orders, o)
+		ids = append(ids, o.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate merchant orders: %w", err)
+	}
+
+	if err := attachOrderItems(ctx, s.pool, orders, ids); err != nil {
+		return nil, err
+	}
+	return orders, nil
+}
+
+// GetMerchantOrder возвращает заказ заведения. Чужой заказ эквивалентен
+// отсутствующему — заведение не должно знать о чужих заказах.
+func (s *OrderStore) GetMerchantOrder(ctx context.Context, merchantID, orderID uuid.UUID) (domain.Order, error) {
+	return s.getOrder(ctx, "o.id = $1 AND o.merchant_id = $2", orderID, merchantID)
+}
+
+// getOrder читает заказ с данными заведения, ограничив выборку условием
+// scopeSQL (владелец — пользователь или заведение). SQL условия —
+// константы из кода, пользовательский ввод проходит только через args.
+func (s *OrderStore) getOrder(ctx context.Context, scopeSQL string, args ...any) (domain.Order, error) {
+	var o domain.Order
+	err := s.pool.QueryRow(ctx, `
+		SELECT o.id, o.status, o.total_minor, o.cancel_reason,
+		       o.created_at, o.updated_at,
+		       m.id, m.name, m.is_open
+		FROM orders o
+		JOIN merchants m ON m.id = o.merchant_id
+		WHERE `+scopeSQL, args...).Scan(
+		&o.ID, &o.Status, &o.TotalMinor, &o.CancelReason,
+		&o.CreatedAt, &o.UpdatedAt,
+		&o.Merchant.ID, &o.Merchant.Name, &o.Merchant.IsOpen)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Order{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Order{}, fmt.Errorf("get order: %w", err)
+	}
+
+	items, err := orderItemsByIDs(ctx, s.pool, []uuid.UUID{o.ID})
+	if err != nil {
+		return domain.Order{}, err
+	}
+	o.Items = items[o.ID]
+	if o.Items == nil {
+		o.Items = []domain.OrderItem{}
+	}
+	return o, nil
+}
+
+// ChangeOrderStatus применяет смену статуса заведением: блокирует строку
+// заказа (гонка с отменой пользователем разрешается сериально), проверяет
+// переход по доменной модели и пишет событие в outbox той же транзакцией.
+// Каждый переход статуса (включая инициированный самим заведением) оставляет
+// запись в истории событий — диспетчер доставит её на callback_url,
+// получатель фильтрует повторы по eventId (at-least-once).
+// cancelReason обязателен при переходе в CANCELLED (валидация — HTTP-слой).
+func (s *OrderStore) ChangeOrderStatus(
+	ctx context.Context,
+	merchantID, orderID uuid.UUID,
+	status domain.OrderStatus,
+	cancelReason *string,
+) (domain.Order, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return domain.Order{}, fmt.Errorf("begin: %w", err)
+	}
+	defer rollbackTx(ctx, tx)
+
+	var current domain.OrderStatus
+	err = tx.QueryRow(ctx, `
+		SELECT status FROM orders
+		WHERE id = $1 AND merchant_id = $2
+		FOR UPDATE`, orderID, merchantID).Scan(&current)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Order{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Order{}, fmt.Errorf("lock order: %w", err)
+	}
+	if !domain.CanMerchantTransition(current, status) {
+		return domain.Order{}, domain.ErrInvalidTransition
+	}
+
+	// Строка уже заблокирована scoped-запросом выше — WHERE только по id.
+	if _, err := tx.Exec(ctx, `
+		UPDATE orders
+		SET status = $2::order_status, cancel_reason = $3
+		WHERE id = $1`, orderID, status, cancelReason); err != nil {
+		return domain.Order{}, fmt.Errorf("change order status: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO webhook_deliveries (order_id, event)
+		VALUES ($1, 'ORDER_STATUS_CHANGED')`, orderID); err != nil {
+		return domain.Order{}, fmt.Errorf("insert webhook delivery: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Order{}, fmt.Errorf("commit: %w", err)
+	}
+	return s.GetMerchantOrder(ctx, merchantID, orderID)
+}
+
 func scanOrderRow(row pgx.Row, o *domain.Order) error {
 	return row.Scan(&o.ID, &o.Status, &o.TotalMinor, &o.CancelReason,
 		&o.CreatedAt, &o.UpdatedAt,

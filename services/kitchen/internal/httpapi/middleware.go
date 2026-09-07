@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"runtime/debug"
 	"time"
 
 	"github.com/google/uuid"
+
+	"avito-kitchen/internal/domain"
 )
 
 // userIDKey — типизированный ключ контекста запроса (структура — чтобы
@@ -31,6 +34,42 @@ func (s *Server) withUser(next http.HandlerFunc) http.HandlerFunc {
 // userID достаёт идентификатор пользователя, проставленный withUser.
 func userID(ctx context.Context) uuid.UUID {
 	id, _ := ctx.Value(userIDKey{}).(uuid.UUID)
+	return id
+}
+
+// merchantIDKey — типизированный ключ контекста (id заведения).
+type merchantIDKey struct{}
+
+// withApiKey аутентифицирует заведение по заголовку X-Api-Key: разрешает
+// запрос дальше только при известном ключе. В контекст кладём лишь id —
+// хендлеры читают свежие данные из хранилища, а не копию из middleware.
+func (s *Server) withApiKey(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("X-Api-Key")
+		if key == "" {
+			writeProblem(w, http.StatusUnauthorized, problemTypeUnauth,
+				"Не авторизован", "Заголовок X-Api-Key обязателен")
+			return
+		}
+		m, err := s.merchant.GetByAPIKey(r.Context(), key)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				// Неизвестный ключ — 401, а не 404: не раскрываем,
+				// существует ли заведение.
+				writeProblem(w, http.StatusUnauthorized, problemTypeUnauth,
+					"Не авторизован", "Неизвестный X-Api-Key")
+				return
+			}
+			writeError(w, err)
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), merchantIDKey{}, m.ID)))
+	}
+}
+
+// merchantID достаёт идентификатор заведения, проставленный withApiKey.
+func merchantID(ctx context.Context) uuid.UUID {
+	id, _ := ctx.Value(merchantIDKey{}).(uuid.UUID)
 	return id
 }
 

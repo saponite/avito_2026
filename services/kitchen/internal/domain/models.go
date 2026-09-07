@@ -39,6 +39,24 @@ type Merchant struct {
 	IsOpen bool      `json:"isOpen"`
 }
 
+// MerchantSelf — профиль заведения для самого заведения (Merchant API).
+// CallbackURL = nil — вебхуки отключены (callback_url NULL в БД).
+type MerchantSelf struct {
+	ID          uuid.UUID `json:"id"`
+	Name        string    `json:"name"`
+	IsOpen      bool      `json:"isOpen"`
+	CallbackURL *string   `json:"callbackUrl"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+// CallbackPatch — трёхзначное обновление callback_url в PATCH /merchant/me:
+// Set=false — поле не присутствовало в запросе (не трогаем), Set=true с
+// Value=nil — явный null (отключить вебхуки), Value≠nil — новый адрес.
+type CallbackPatch struct {
+	Set   bool
+	Value *string
+}
+
 // MenuItem — позиция меню (публичное представление).
 // Цена — в минорных единицах (копейках).
 type MenuItem struct {
@@ -55,6 +73,16 @@ type MenuItem struct {
 type MenuCategory struct {
 	Category string     `json:"category"`
 	Items    []MenuItem `json:"items"`
+}
+
+// MerchantMenuItem — позиция меню в представлении заведения: публичные поля
+// плюс служебные (Created/Updated/ArchivedAt). Список заведению включает
+// архивированные — Active-фильтрацию делает каталог, а не Merchant API.
+type MerchantMenuItem struct {
+	MenuItem
+	CreatedAt  time.Time  `json:"createdAt"`
+	UpdatedAt  time.Time  `json:"updatedAt"`
+	ArchivedAt *time.Time `json:"archivedAt"`
 }
 
 // CartItem — позиция в корзине со снимком данных позиции меню.

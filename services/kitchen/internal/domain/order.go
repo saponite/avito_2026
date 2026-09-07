@@ -40,6 +40,38 @@ func CanUserCancel(s OrderStatus) bool {
 	}
 }
 
+// CanMerchantTransition — разрешён ли переход статуса заведением.
+// Заведение ведёт заказ по happy path и может отказаться от него
+// (с причиной), пока не начало готовить; из терминальных статусов
+// (DELIVERED, CANCELLED) переходов нет, COOKING уже не отменить.
+func CanMerchantTransition(from, to OrderStatus) bool {
+	switch from {
+	case StatusNew:
+		return to == StatusAccepted || to == StatusCancelled
+	case StatusAccepted:
+		return to == StatusCooking || to == StatusCancelled
+	case StatusCooking:
+		return to == StatusReady
+	case StatusReady:
+		return to == StatusDelivered
+	case StatusDelivered, StatusCancelled:
+		return false
+	default:
+		return false
+	}
+}
+
+// Valid — статус входит в enum order_status (разбор query/body параметров).
+func (s OrderStatus) Valid() bool {
+	switch s {
+	case StatusNew, StatusAccepted, StatusCooking,
+		StatusReady, StatusDelivered, StatusCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
 // OrderItem — позиция заказа со снимком на момент оформления:
 // смена меню/цен позже не влияет на уже созданный заказ.
 type OrderItem struct {

@@ -5,13 +5,15 @@
 доставки еды с закрытым API для заведений и публичным API для веб-клиента.
 
 > **Статус репозитория:** этап «Архитектура» завершён (CJM, C4, ER-диаграммы,
-> OpenAPI 3.1, SQL-миграции). Реализация начата: сервис `kitchen` запускается,
+> OpenAPI 3.1, SQL-миграции). Реализация идёт: сервис `kitchen` запускается,
 > применяет миграции и обслуживает **каталог** (заведения, меню, поиск),
 > **корзину** (добавление/изменение/удаление позиций, конфликт заведений
-> 409, ленивое создание пользователя по X-User-Id) и **заказы**
-> (checkout с проверками в одной транзакции, снимки цен, отмена до READY) —
-> см. раздел [Запуск](#запуск). Merchant API, вебхук-диспетчер и
-> демо-заведение — по плану [docs/PLAN.md](docs/PLAN.md).
+> 409, ленивое создание пользователя по X-User-Id), **заказы**
+> (checkout с проверками в одной транзакции, снимки цен, отмена до READY)
+> и **Merchant API** (профиль и открытие/закрытие, CRUD меню с мягким
+> удалением, заказы заведения с валидацией переходов статусов) —
+> см. раздел [Запуск](#запуск). Вебхук-диспетчер и демо-заведение —
+> по плану [docs/PLAN.md](docs/PLAN.md).
 
 **Интерактивная диаграмма архитектуры (CloudArch):**
 https://web.cloud-arch.ru/v/avito-kitchen-mvp — топология с тремя проигрываемыми
@@ -187,7 +189,7 @@ DELIVERED) либо отмена с причиной до начала гото�
 
 ## Запуск
 
-Сервис `kitchen` (этап частичной реализации — каталог и корзина):
+Сервис `kitchen` (каталог, корзина, заказы и Merchant API):
 
 ```bash
 # PostgreSQL (пока без docker compose — он появится вместе с контейнерами сервисов)
@@ -216,6 +218,23 @@ curl -s -X DELETE localhost:8080/api/v1/cart -H 'X-User-Id: <uuid>'   # 204
 curl -s -X POST localhost:8080/api/v1/cart/checkout -H 'X-User-Id: <uuid>'   # 201
 curl -s localhost:8080/api/v1/orders -H 'X-User-Id: <uuid>'
 curl -s -X POST localhost:8080/api/v1/orders/<orderId>/cancel -H 'X-User-Id: <uuid>'
+
+# Merchant API (закрытый, идентификация — заголовок X-Api-Key)
+curl -s localhost:8080/api/v1/merchant/me -H 'X-Api-Key: <api_key>'
+curl -s -X PATCH localhost:8080/api/v1/merchant/me -H 'X-Api-Key: <api_key>' \
+  -H 'Content-Type: application/json' -d '{"isOpen": false}'          # закрыть заведение
+curl -s -X POST localhost:8080/api/v1/merchant/menu-items -H 'X-Api-Key: <api_key>' \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "Пепперони", "priceMinor": 45900}'                     # 201
+curl -s -X PATCH localhost:8080/api/v1/merchant/menu-items/<menuItemId> \
+  -H 'X-Api-Key: <api_key>' -H 'Content-Type: application/json' \
+  -d '{"isAvailable": false}'                                          # «блюдо закончилось»
+curl -s -X DELETE localhost:8080/api/v1/merchant/menu-items/<menuItemId> \
+  -H 'X-Api-Key: <api_key>'                                            # 204, soft delete
+curl -s "localhost:8080/api/v1/merchant/orders?status=NEW" -H 'X-Api-Key: <api_key>'
+curl -s -X POST localhost:8080/api/v1/merchant/orders/<orderId>/status \
+  -H 'X-Api-Key: <api_key>' -H 'Content-Type: application/json' \
+  -d '{"status": "ACCEPTED"}'                                          # NEW→ACCEPTED
 ```
 
 Конфигурация — переменные окружения (`internal/config`): `KITCHEN_HTTP_ADDR`

@@ -32,7 +32,7 @@ type updateCartItemRequest struct {
 // handleAddCartItem — POST /api/v1/cart/items (201 + корзина).
 func (s *Server) handleAddCartItem(w http.ResponseWriter, r *http.Request) {
 	var req addCartItemRequest
-	if !decodeCartJSON(w, r, &req) {
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 
@@ -75,7 +75,7 @@ func (s *Server) handleUpdateCartItem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req updateCartItemRequest
-	if !decodeCartJSON(w, r, &req) {
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if req.Quantity < quantityMin || req.Quantity > quantityMax {
@@ -116,10 +116,10 @@ func (s *Server) handleClearCart(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// decodeCartJSON читает JSON-тело и отвечает 400 при ошибке декодирования.
+// decodeJSON читает JSON-тело и отвечает 400 при ошибке декодирования.
 // Неизвестные поля запрещены: опечатка в имени поля не должна молча
 // превращаться в нулевое значение.
-func decodeCartJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {

@@ -56,8 +56,14 @@ func run() error {
 	slog.Info("миграции применены")
 
 	srv := &http.Server{
-		Addr:    cfg.HTTPAddr,
-		Handler: httpapi.New(postgres.NewCatalogStore(pool), postgres.NewCartStore(pool), postgres.NewOrderStore(pool), log).Handler(),
+		Addr: cfg.HTTPAddr,
+		Handler: httpapi.New(
+			postgres.NewCatalogStore(pool),
+			postgres.NewCartStore(pool),
+			postgres.NewOrderStore(pool),
+			postgres.NewMerchantStore(pool),
+			log,
+		).Handler(),
 		// Таймауты защищают процесс от медленных/зависших клиентов
 		// и не мешают конкурентности: параллельных запросов столько,
 		// сколько открытых соединений (тысячи — не проблема для net/http).

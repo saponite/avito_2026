@@ -13,21 +13,29 @@ import (
 
 // Server — HTTP-сервер платформы.
 type Server struct {
-	catalog *postgres.CatalogStore
-	cart    *postgres.CartStore
-	orders  *postgres.OrderStore
-	log     *slog.Logger
-	mux     *http.ServeMux
+	catalog  *postgres.CatalogStore
+	cart     *postgres.CartStore
+	orders   *postgres.OrderStore
+	merchant *postgres.MerchantStore
+	log      *slog.Logger
+	mux      *http.ServeMux
 }
 
 // New собирает сервер и регистрирует маршруты.
-func New(catalog *postgres.CatalogStore, cart *postgres.CartStore, orders *postgres.OrderStore, log *slog.Logger) *Server {
+func New(
+	catalog *postgres.CatalogStore,
+	cart *postgres.CartStore,
+	orders *postgres.OrderStore,
+	merchant *postgres.MerchantStore,
+	log *slog.Logger,
+) *Server {
 	s := &Server{
-		catalog: catalog,
-		cart:    cart,
-		orders:  orders,
-		log:     log,
-		mux:     http.NewServeMux(),
+		catalog:  catalog,
+		cart:     cart,
+		orders:   orders,
+		merchant: merchant,
+		log:      log,
+		mux:      http.NewServeMux(),
 	}
 
 	// Каталог (Public API, без аутентификации — см. openapi.yaml).
@@ -48,6 +56,17 @@ func New(catalog *postgres.CatalogStore, cart *postgres.CartStore, orders *postg
 	s.mux.HandleFunc("GET /api/v1/orders", s.withUser(s.handleListOrders))
 	s.mux.HandleFunc("GET /api/v1/orders/{orderId}", s.withUser(s.handleGetOrder))
 	s.mux.HandleFunc("POST /api/v1/orders/{orderId}/cancel", s.withUser(s.handleCancelOrder))
+
+	// Merchant API (закрытый, аутентификация X-Api-Key через withApiKey).
+	s.mux.HandleFunc("GET /api/v1/merchant/me", s.withApiKey(s.handleGetMerchantMe))
+	s.mux.HandleFunc("PATCH /api/v1/merchant/me", s.withApiKey(s.handlePatchMerchantMe))
+	s.mux.HandleFunc("GET /api/v1/merchant/menu-items", s.withApiKey(s.handleListMerchantMenuItems))
+	s.mux.HandleFunc("POST /api/v1/merchant/menu-items", s.withApiKey(s.handleCreateMerchantMenuItem))
+	s.mux.HandleFunc("PATCH /api/v1/merchant/menu-items/{menuItemId}", s.withApiKey(s.handleUpdateMerchantMenuItem))
+	s.mux.HandleFunc("DELETE /api/v1/merchant/menu-items/{menuItemId}", s.withApiKey(s.handleArchiveMerchantMenuItem))
+	s.mux.HandleFunc("GET /api/v1/merchant/orders", s.withApiKey(s.handleListMerchantOrders))
+	s.mux.HandleFunc("GET /api/v1/merchant/orders/{orderId}", s.withApiKey(s.handleGetMerchantOrder))
+	s.mux.HandleFunc("POST /api/v1/merchant/orders/{orderId}/status", s.withApiKey(s.handleChangeOrderStatus))
 
 	// Инфраструктурный healthcheck (вне публичной спецификации).
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
