@@ -1,10 +1,38 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"runtime/debug"
 	"time"
+
+	"github.com/google/uuid"
 )
+
+// userIDKey — типизированный ключ контекста запроса (структура — чтобы
+// исключить коллизии с ключами других пакетов).
+type userIDKey struct{}
+
+// withUser идентифицирует пользователя по заголовку X-User-Id (UUID).
+// В MVP пользователь создаётся лениво по этому id (см. CartStore.AddItem),
+// в продакшене заголовок заменит токен авторизации Авито.
+func (s *Server) withUser(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := uuid.Parse(r.Header.Get("X-User-Id"))
+		if err != nil {
+			writeProblem(w, http.StatusUnauthorized, problemTypeUnauth,
+				"Не авторизован", "Заголовок X-User-Id обязателен и должен быть UUID")
+			return
+		}
+		next(w, r.WithContext(context.WithValue(r.Context(), userIDKey{}, id)))
+	}
+}
+
+// userID достаёт идентификатор пользователя, проставленный withUser.
+func userID(ctx context.Context) uuid.UUID {
+	id, _ := ctx.Value(userIDKey{}).(uuid.UUID)
+	return id
+}
 
 // statusWriter запоминает статус ответа для лога запроса.
 type statusWriter struct {

@@ -14,14 +14,16 @@ import (
 // Server — HTTP-сервер платформы.
 type Server struct {
 	catalog *postgres.CatalogStore
+	cart    *postgres.CartStore
 	log     *slog.Logger
 	mux     *http.ServeMux
 }
 
 // New собирает сервер и регистрирует маршруты.
-func New(catalog *postgres.CatalogStore, log *slog.Logger) *Server {
+func New(catalog *postgres.CatalogStore, cart *postgres.CartStore, log *slog.Logger) *Server {
 	s := &Server{
 		catalog: catalog,
+		cart:    cart,
 		log:     log,
 		mux:     http.NewServeMux(),
 	}
@@ -31,6 +33,13 @@ func New(catalog *postgres.CatalogStore, log *slog.Logger) *Server {
 	s.mux.HandleFunc("GET /api/v1/merchants/{merchantId}", s.handleGetMerchant)
 	s.mux.HandleFunc("GET /api/v1/merchants/{merchantId}/menu", s.handleGetMerchantMenu)
 	s.mux.HandleFunc("GET /api/v1/menu-items", s.handleSearchMenuItems)
+
+	// Корзина (Public API, идентификация X-User-Id через withUser).
+	s.mux.HandleFunc("POST /api/v1/cart/items", s.withUser(s.handleAddCartItem))
+	s.mux.HandleFunc("GET /api/v1/cart", s.withUser(s.handleGetCart))
+	s.mux.HandleFunc("DELETE /api/v1/cart", s.withUser(s.handleClearCart))
+	s.mux.HandleFunc("PATCH /api/v1/cart/items/{cartItemId}", s.withUser(s.handleUpdateCartItem))
+	s.mux.HandleFunc("DELETE /api/v1/cart/items/{cartItemId}", s.withUser(s.handleDeleteCartItem))
 
 	// Инфраструктурный healthcheck (вне публичной спецификации).
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)

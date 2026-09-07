@@ -14,6 +14,10 @@ const (
 	problemTypeInternal = problemTypeBase + "internal"
 	problemTypeNotFound = problemTypeBase + "not-found"
 	problemTypeValid    = problemTypeBase + "validation"
+	problemTypeUnauth   = problemTypeBase + "unauthorized"
+
+	problemTypeMerchantMismatch = problemTypeBase + "cart-merchant-mismatch"
+	problemTypeItemUnavailable  = problemTypeBase + "item-unavailable"
 )
 
 // problem — тело ошибки в формате RFC 7807.
@@ -24,7 +28,6 @@ type problem struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-//nolint:unparam // статус станет переменным с POST-эндпоинтами (checkout — 201)
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -52,6 +55,13 @@ func writeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrNotFound):
 		writeProblem(w, http.StatusNotFound, problemTypeNotFound,
 			"Не найдено", "Запрошенный объект не существует")
+	case errors.Is(err, domain.ErrMerchantMismatch):
+		writeProblem(w, http.StatusConflict, problemTypeMerchantMismatch,
+			"В корзине другое заведение",
+			"Активная корзина привязана к другому заведению: очистите корзину, чтобы продолжить")
+	case errors.Is(err, domain.ErrItemUnavailable):
+		writeProblem(w, http.StatusConflict, problemTypeItemUnavailable,
+			"Позиция недоступна", "Заведение выключило позицию из заказа")
 	default:
 		writeProblem(w, http.StatusInternalServerError, problemTypeInternal,
 			"Внутренняя ошибка", "")

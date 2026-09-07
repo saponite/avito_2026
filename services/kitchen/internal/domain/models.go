@@ -14,6 +14,12 @@ import (
 var (
 	// ErrNotFound — запрошенная сущность не существует.
 	ErrNotFound = errors.New("not found")
+	// ErrMerchantMismatch — в активной корзине уже есть позиции другого
+	// заведения (409 cart-merchant-mismatch).
+	ErrMerchantMismatch = errors.New("cart merchant mismatch")
+	// ErrItemUnavailable — позиция меню недоступна или заархивирована
+	// (409 item-unavailable).
+	ErrItemUnavailable = errors.New("item unavailable")
 )
 
 // Merchant — заведение в публичном каталоге.
@@ -39,6 +45,26 @@ type MenuItem struct {
 type MenuCategory struct {
 	Category string     `json:"category"`
 	Items    []MenuItem `json:"items"`
+}
+
+// CartItem — позиция в корзине со снимком данных позиции меню.
+// isAvailable — актуальная доступность: клиент предупреждает пользователя
+// до checkout, если заведение выключило позицию после добавления.
+type CartItem struct {
+	ID          uuid.UUID `json:"id"`
+	MenuItemID  uuid.UUID `json:"menuItemId"`
+	Name        string    `json:"name"`
+	PriceMinor  int64     `json:"priceMinor"`
+	Quantity    int       `json:"quantity"`
+	IsAvailable bool      `json:"isAvailable"`
+}
+
+// Cart — активная корзина пользователя. Merchant = nil, когда корзины нет
+// или она пуста: поля items всегда не-nil (пустой массив, не null).
+type Cart struct {
+	Merchant   *Merchant  `json:"merchant"`
+	Items      []CartItem `json:"items"`
+	TotalMinor int64      `json:"totalMinor"`
 }
 
 // User — пользователь. В MVP создаётся лениво по X-User-Id,

@@ -6,9 +6,11 @@
 
 > **Статус репозитория:** этап «Архитектура» завершён (CJM, C4, ER-диаграммы,
 > OpenAPI 3.1, SQL-миграции). Реализация начата: сервис `kitchen` запускается,
-> применяет миграции и обслуживает **каталог** (заведения, меню, поиск) —
-> см. раздел [Запуск](#запуск). Корзина, заказы, Merchant API и демо-заведение
-> — по плану [docs/PLAN.md](docs/PLAN.md).
+> применяет миграции и обслуживает **каталог** (заведения, меню, поиск)
+> и **корзину** (добавление/изменение/удаление позиций, конфликт заведений
+> 409, ленивое создание пользователя по X-User-Id) — см. раздел
+> [Запуск](#запуск). Заказы, Merchant API и демо-заведение — по плану
+> [docs/PLAN.md](docs/PLAN.md).
 
 **Интерактивная диаграмма архитектуры (CloudArch):**
 https://web.cloud-arch.ru/v/avito-kitchen-mvp — топология с тремя проигрываемыми
@@ -184,7 +186,7 @@ DELIVERED) либо отмена с причиной до начала гото�
 
 ## Запуск
 
-Сервис `kitchen` (этап частичной реализации — каталог):
+Сервис `kitchen` (этап частичной реализации — каталог и корзина):
 
 ```bash
 # PostgreSQL (пока без docker compose — он появится вместе с контейнерами сервисов)
@@ -200,6 +202,13 @@ KITCHEN_POSTGRES_DSN="postgres://kitchen:kitchen@localhost:5432/kitchen?sslmode=
 curl -s localhost:8080/healthz
 curl -s localhost:8080/api/v1/merchants?open=true
 curl -s "localhost:8080/api/v1/menu-items?q=пеппер"
+
+# Корзина (идентификация пользователя — заголовок X-User-Id)
+curl -s -X POST localhost:8080/api/v1/cart/items \
+  -H 'X-User-Id: <uuid>' -H 'Content-Type: application/json' \
+  -d '{"menuItemId": "<uuid>", "quantity": 2}'        # 201 + корзина
+curl -s localhost:8080/api/v1/cart -H 'X-User-Id: <uuid>'
+curl -s -X DELETE localhost:8080/api/v1/cart -H 'X-User-Id: <uuid>'   # 204
 ```
 
 Конфигурация — переменные окружения (`internal/config`): `KITCHEN_HTTP_ADDR`
