@@ -92,3 +92,24 @@ type Order struct {
 	CreatedAt    time.Time   `json:"createdAt"`
 	UpdatedAt    time.Time   `json:"updatedAt"`
 }
+
+// WebhookEventName — тип события заказа (enum webhook_event в БД).
+type WebhookEventName string
+
+const (
+	// WebhookOrderCreated — заказ оформлен (создаётся на checkout).
+	WebhookOrderCreated WebhookEventName = "ORDER_CREATED"
+	// WebhookOrderStatusChanged — статус заказа изменился (включая отмену
+	// пользователем и переходы самим заведением).
+	WebhookOrderStatusChanged WebhookEventName = "ORDER_STATUS_CHANGED"
+)
+
+// WebhookEvent — событие заказа, доставляемое платформой в заведение
+// (схема WebhookOrderEvent в openapi.yaml). EventID — идемпотентный ключ
+// для получателя: доставка at-least-once, повторы обязаны игнорироваться.
+type WebhookEvent struct {
+	EventID    uuid.UUID        `json:"eventId"`
+	Event      WebhookEventName `json:"event"`
+	OccurredAt time.Time        `json:"occurredAt"`
+	Order      Order            `json:"order"`
+}

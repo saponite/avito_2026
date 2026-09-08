@@ -57,6 +57,15 @@ type CallbackPatch struct {
 	Value *string
 }
 
+// MerchantRegistration — результат регистрации заведения (internal API).
+// Existed=true — регистрация идемпотентно повторена, ключ выдан повторно.
+type MerchantRegistration struct {
+	MerchantID uuid.UUID `json:"merchantId"`
+	APIKey     string    `json:"apiKey"`
+	Name       string    `json:"name"`
+	Existed    bool      `json:"existed"`
+}
+
 // MenuItem — позиция меню (публичное представление).
 // Цена — в минорных единицах (копейках).
 type MenuItem struct {

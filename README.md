@@ -5,15 +5,19 @@
 доставки еды с закрытым API для заведений и публичным API для веб-клиента.
 
 > **Статус репозитория:** этап «Архитектура» завершён (CJM, C4, ER-диаграммы,
-> OpenAPI 3.1, SQL-миграции). Реализация идёт: сервис `kitchen` запускается,
-> применяет миграции и обслуживает **каталог** (заведения, меню, поиск),
-> **корзину** (добавление/изменение/удаление позиций, конфликт заведений
-> 409, ленивое создание пользователя по X-User-Id), **заказы**
-> (checkout с проверками в одной транзакции, снимки цен, отмена до READY)
-> и **Merchant API** (профиль и открытие/закрытие, CRUD меню с мягким
-> удалением, заказы заведения с валидацией переходов статусов) —
-> см. раздел [Запуск](#запуск). Вебхук-диспетчер и демо-заведение —
-> по плану [docs/PLAN.md](docs/PLAN.md).
+> OpenAPI 3.1, SQL-миграции). **Реализация завершена**: сервис `kitchen`
+> обслуживает **каталог** (заведения, меню, поиск), **корзину**
+> (добавление/изменение/удаление позиций, конфликт заведений 409, ленивое
+> создание пользователя по X-User-Id), **заказы** (checkout с проверками
+> в одной транзакции, снимки цен, отмена до READY), **Merchant API**
+> (профиль, CRUD меню с мягким удалением, заказы с валидацией переходов
+> статусов), **Internal API** (регистрация заведений, идемпотентная по
+> registration token) и **вебхук-диспетчер** (transactional outbox,
+> at-least-once, экспоненциальный backoff). Демо-заведение `merchant-demo`
+> интегрируется с платформой как реальный ресторан: регистрируется, публикует
+> меню, принимает вебхуки (дедупликация по eventId), симулирует кухню и
+> дублирует приём фолбэк-опросом. Запуск — одной командой через
+> [Docker Compose](#запуск).
 
 **Интерактивная диаграмма архитектуры (CloudArch):**
 https://web.cloud-arch.ru/v/avito-kitchen-mvp — топология с тремя проигрываемыми
@@ -161,6 +165,9 @@ DELIVERED) либо отмена с причиной до начала гото�
 ```
 ├── backend-trainee-assignment-autumn-2026.md   # задание
 ├── README.md
+├── Taskfile.yml                                # task lint / task format
+├── docker-compose.yml                          # демо-стенд: PG + kitchen + merchant-demo
+├── .golangci.yml                               # линтер: модуль kitchen (корневой)
 ├── redocly.yaml                                # конфиг линтера OpenAPI
 ├── docs/
 │   ├── PLAN.md                                 # план проекта (промпт для ИИ-агента)
@@ -171,9 +178,17 @@ DELIVERED) либо отмена с причиной до начала гото�
 │       ├── order-flow.puml                     # sequence жизненного цикла заказа
 │       └── er.puml                             # ER-диаграмма БД
 └── services/
-    ├── kitchen/migrations/                     # SQL-миграции платформы (golang-migrate)
-    └── merchant-demo/                          # демо-заведение (код — следующий этап)
+    ├── kitchen/                                # платформа: каталог, корзина, заказы,
+    │   ├── Dockerfile                          # Merchant/Internal API, вебхук-диспетчер
+    │   └── migrations/                         # SQL-миграции (golang-migrate, embed)
+    └── merchant-demo/                          # демо-заведение (отдельный модуль,
+        ├── Dockerfile                          # stdlib; свой .golangci.yml — см. ниже)
+        └── .golangci.yml
 ```
+
+Линтер: у каждого go-модуля свой конфиг — `services/merchant-demo/.golangci.yml`
+повторяет корневой, но с `module-path: merchant-demo` (gofumpt требует module-path
+строго своего модуля, иначе конфликтует с gci). `task lint` прогоняет оба модуля.
 
 ## Верификация артефактов (как проверялось)
 
@@ -184,23 +199,84 @@ DELIVERED) либо отмена с причиной до начала гото�
 * **Миграции:** прогон `up → down → up` в PostgreSQL 16 (docker) + smoke-тест
   ограничений: FK, частичный уникальный индекс активной корзины, триггер
   `updated_at`.
-* **Go-код:** `task lint` (golangci-lint v2.13.2, конфиг `.golangci.yml`,
-  ~20 линтеров + форматтеры gofumpt/gci) — 0 проблем; `go test ./...` — ok.
+* **Go-код:** `task lint` (golangci-lint v2.13.2, конфиги `.golangci.yml` для
+  kitchen и `services/merchant-demo/.golangci.yml`, ~20 линтеров + форматтеры
+  gofumpt/gci) — 0 проблем в обоих модулях; `go test ./...` — ok.
+* **Интеграционный E2E** (оба сервиса, PostgreSQL 15): онбординг демо-заведения
+  через Internal API с идемпотентной регистрацией; заказ пользователя →
+  вебхук ORDER_CREATED → симуляция кухни до DELIVERED с вебхуками
+  ORDER_STATUS_CHANGED на каждом шаге; отмена заказа пользователем — заведение
+  останавливает кухню; недоступность заведения — ретраи вебхуков с backoff
+  2s→4s→8s, после подъёма заказ доведён до DELIVERED re-sync'ом. Итог:
+  12/12 доставок в outbox доставлены, 0 записей ERROR в логах обеих сервисов.
+* **Docker Compose:** файл проверен структурно (парсер YAML, условия
+  `depends_on: service_healthy`, общие переменные окружения); в среде
+  разработки docker отсутствовал — прогон `docker compose up --build`
+  выполняется на машине автора.
 
 ## Запуск
+
+### Вариант 1: Docker Compose (всё сразу)
+
+Поднимает PostgreSQL + платформу `kitchen` + демо-заведение `merchant-demo`,
+связанное с платформой как реальный ресторан:
+
+```bash
+docker compose up --build
+
+# Ждём, пока merchant-demo зарегистрируется и опубликует меню (~10 секунд),
+# затем — привычный пользовательский сценарий:
+curl -s localhost:8080/api/v1/merchants?open=true
+curl -s "localhost:8080/api/v1/menu-items?q=пеппер"
+
+# Заказ в демо-заведении (позиции из его seed-меню)
+ITEM=$(curl -s "localhost:8080/api/v1/menu-items?q=пеппер" | jq -r '.[0].items[0].id')
+curl -s -X POST localhost:8080/api/v1/cart/items -H 'X-User-Id: <uuid>' \
+  -H 'Content-Type: application/json' -d "{\"menuItemId\": \"$ITEM\", \"quantity\": 1}"
+ORDER=$(curl -s -X POST localhost:8080/api/v1/cart/checkout -H 'X-User-Id: <uuid>' | jq -r '.id')
+
+# Дальше демо-заведение само ведёт заказ по вебхукам NEW → ACCEPTED →
+# COOKING → READY → DELIVERED (симуляция кухни, шаг 3s). Наблюдаем:
+curl -s localhost:8080/api/v1/orders/$ORDER -H 'X-User-Id: <uuid>'       # статус на платформе
+curl -s localhost:8081/orders                                            # глазами заведения
+
+# Устойчивость: остановите merchant-demo (docker compose stop merchant-demo),
+# оформите заказ и поднимите обратно (start) — вебхуки ретраятся с backoff,
+# а заведение догоняет пропущенное re-sync'ом заказов с платформы.
+```
+
+Логи: `docker compose logs -f kitchen merchant-demo`. Токен Internal API:
+`KITCHEN_INTERNAL_TOKEN` (по умолчанию `dev-secret` — задайте свой через
+переменную окружения).
+
+### Вариант 2: локальный запуск
 
 Сервис `kitchen` (каталог, корзина, заказы и Merchant API):
 
 ```bash
-# PostgreSQL (пока без docker compose — он появится вместе с контейнерами сервисов)
-docker run -d --name kitchen-pg -e POSTGRES_USER=kitchen -e POSTGRES_PASSWORD=kitchen \
-  -e POSTGRES_DB=kitchen -p 5432:5432 postgres:16-alpine
+# PostgreSQL (локально; compose тоже поднимает такой же)
+docker run -d --name kitchen-pg -e POSTGRES_USER=kitchen \
+  -e POSTGRES_PASSWORD=kitchen -e POSTGRES_DB=kitchen -p 5432:5432 postgres:16-alpine
 
 # Сервис: применит миграции автоматически и начнёт слушать :8080
 cd services/kitchen
 KITCHEN_POSTGRES_DSN="postgres://kitchen:kitchen@localhost:5432/kitchen?sslmode=disable" \
   go run ./cmd/kitchen
+```
 
+Демо-заведение `merchant-demo` (вторым терминалом; токен должен совпадать
+с `KITCHEN_INTERNAL_TOKEN` платформы):
+
+```bash
+cd services/merchant-demo
+DEMO_INTERNAL_TOKEN=dev-secret go run ./cmd/merchant-demo
+# зарегистрируется на http://localhost:8080, опубликует seed-меню,
+# откроется и начнёт принимать вебхуки на :8081
+```
+
+Примеры запросов (для обоих вариантов):
+
+```bash
 # Проверка
 curl -s localhost:8080/healthz
 curl -s localhost:8080/api/v1/merchants?open=true
@@ -235,11 +311,25 @@ curl -s "localhost:8080/api/v1/merchant/orders?status=NEW" -H 'X-Api-Key: <api_k
 curl -s -X POST localhost:8080/api/v1/merchant/orders/<orderId>/status \
   -H 'X-Api-Key: <api_key>' -H 'Content-Type: application/json' \
   -d '{"status": "ACCEPTED"}'                                          # NEW→ACCEPTED
+
+# Internal API (провижининг заведений; 401 без/с неверным X-Internal-Token)
+curl -s -X POST localhost:8080/internal/v1/merchants/register \
+  -H 'X-Internal-Token: dev-secret' -H 'Content-Type: application/json' \
+  -d '{"name": "Моя Пиццерия", "registrationToken": "my-pizzeria-token",
+       "callbackUrl": "http://localhost:9099"}'                        # 201 + apiKey
 ```
 
 Конфигурация — переменные окружения (`internal/config`): `KITCHEN_HTTP_ADDR`
 (по умолчанию `:8080`), `KITCHEN_POSTGRES_DSN`, `KITCHEN_DB_MAX_CONNS` (16),
 `KITCHEN_SHUTDOWN_TIMEOUT` (30s), `KITCHEN_DB_CONNECT_TIMEOUT` (30s).
+Internal API: `KITCHEN_INTERNAL_TOKEN` (пусто — внутренний API закрыт, любой
+запрос получает 401). Вебхук-диспетчер: `KITCHEN_WEBHOOK_POLL_INTERVAL` (2s),
+`KITCHEN_WEBHOOK_BATCH_SIZE` (20), `KITCHEN_WEBHOOK_WORKERS` (4),
+`KITCHEN_WEBHOOK_BACKOFF_BASE` (5s), `KITCHEN_WEBHOOK_BACKOFF_MAX` (10m),
+`KITCHEN_WEBHOOK_HTTP_TIMEOUT` (5s). Демо-заведение: `DEMO_PLATFORM_URL`,
+`DEMO_INTERNAL_TOKEN`, `DEMO_REGISTRATION_TOKEN`, `DEMO_MERCHANT_NAME`,
+`DEMO_HTTP_ADDR` (`:8081`), `DEMO_PUBLIC_CALLBACK_URL`, `DEMO_POLL_INTERVAL`
+(3s), `DEMO_KITCHEN_STEP` (2s).
 
 Устройство сервиса:
 

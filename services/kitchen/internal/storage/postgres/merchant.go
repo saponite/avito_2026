@@ -6,6 +6,8 @@ package postgres
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -210,4 +212,55 @@ func scanMerchantMenuItem(row pgx.Row, it *domain.MerchantMenuItem) error {
 	return row.Scan(
 		&it.ID, &it.MerchantID, &it.Name, &it.Description, &it.Category,
 		&it.PriceMinor, &it.IsAvailable, &it.ArchivedAt, &it.CreatedAt, &it.UpdatedAt)
+}
+
+// Register создаёт заведение по internal-запросу (см. httpapi.handleRegisterMerchant).
+// Идемпотентна по registration_token: конкурентный или повторный вызов
+// возвращает существующее заведение с его же api_key (Existed=true) —
+// демо-сервис рестартует без побочных эффектов. Заведение создаётся
+// закрытым (is_open=FALSE): открывает его само после публикации меню.
+func (s *MerchantStore) Register(
+	ctx context.Context,
+	name, registrationToken string,
+	callbackURL *string,
+) (domain.MerchantRegistration, error) {
+	apiKey, err := newAPIKey()
+	if err != nil {
+		return domain.MerchantRegistration{}, fmt.Errorf("generate api key: %w", err)
+	}
+
+	var reg domain.MerchantRegistration
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO merchants (name, registration_token, api_key, callback_url)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (registration_token) DO NOTHING
+		RETURNING id, name, api_key`,
+		name, registrationToken, apiKey, callbackURL).
+		Scan(&reg.MerchantID, &reg.Name, &reg.APIKey)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Конфликт по токену — заведение уже зарегистрировано, отдаём его ключ.
+		err = s.pool.QueryRow(ctx, `
+			SELECT id, name, api_key
+			FROM merchants
+			WHERE registration_token = $1`, registrationToken).
+			Scan(&reg.MerchantID, &reg.Name, &reg.APIKey)
+		if err != nil {
+			return domain.MerchantRegistration{}, fmt.Errorf("load registered merchant: %w", err)
+		}
+		reg.Existed = true
+		return reg, nil
+	}
+	if err != nil {
+		return domain.MerchantRegistration{}, fmt.Errorf("register merchant: %w", err)
+	}
+	return reg, nil
+}
+
+// newAPIKey генерирует ключ Merchant API — 32 hex-символа из crypto/rand.
+func newAPIKey() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
 }

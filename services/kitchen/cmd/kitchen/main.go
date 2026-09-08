@@ -17,6 +17,7 @@ import (
 	"avito-kitchen/internal/config"
 	"avito-kitchen/internal/httpapi"
 	"avito-kitchen/internal/storage/postgres"
+	"avito-kitchen/internal/webhook"
 )
 
 func main() {
@@ -41,7 +42,13 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	slog.Info("запуск kitchen", "addr", cfg.HTTPAddr, "max_conns", cfg.DBMaxConns)
+	slog.Info("запуск kitchen",
+		"addr", cfg.HTTPAddr,
+		"max_conns", cfg.DBMaxConns,
+		"webhook_poll_interval", cfg.WebhookPollInterval.String(),
+		"webhook_workers", cfg.WebhookWorkers,
+		"internal_api", cfg.InternalToken != "",
+	)
 
 	// Пул БД: до запросов не стартуем.
 	pool, err := postgres.NewPool(ctx, cfg.PostgresDSN, cfg.DBMaxConns, cfg.DBConnectTimeout, log)
@@ -55,6 +62,23 @@ func run() error {
 	}
 	slog.Info("миграции применены")
 
+	// Вебхук-диспетчер: живёт контекстом процесса, останавливается вместе
+	// с сервисом — недоставленные события ждут в outbox следующего запуска.
+	dispatcher := webhook.NewDispatcher(postgres.NewWebhookStore(pool), log, webhook.Config{
+		PollInterval: cfg.WebhookPollInterval,
+		BatchSize:    cfg.WebhookBatchSize,
+		Workers:      cfg.WebhookWorkers,
+		BackoffBase:  cfg.WebhookBackoffBase,
+		BackoffMax:   cfg.WebhookBackoffMax,
+		HTTPTimeout:  cfg.WebhookHTTPTimeout,
+	})
+	dispatcherDone := make(chan struct{})
+	go func() {
+		dispatcher.Run(ctx)
+		close(dispatcherDone)
+	}()
+	slog.Info("вебхук-диспетчер запущен")
+
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: httpapi.New(
@@ -62,6 +86,7 @@ func run() error {
 			postgres.NewCartStore(pool),
 			postgres.NewOrderStore(pool),
 			postgres.NewMerchantStore(pool),
+			cfg.InternalToken,
 			log,
 		).Handler(),
 		// Таймауты защищают процесс от медленных/зависших клиентов
@@ -99,7 +124,9 @@ func run() error {
 		return err
 	}
 
-	// HTTP drained — можно освобождать соединения с БД.
+	// HTTP-запросы завершены — ждём диспетчера (контекст уже отменён,
+	// текущие HTTP-доставки прерываются), затем освобождаем пул БД.
+	<-dispatcherDone
 	pool.Close()
 	return nil
 }

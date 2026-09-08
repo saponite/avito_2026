@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"net/http"
 	"runtime/debug"
@@ -71,6 +72,23 @@ func (s *Server) withApiKey(next http.HandlerFunc) http.HandlerFunc {
 func merchantID(ctx context.Context) uuid.UUID {
 	id, _ := ctx.Value(merchantIDKey{}).(uuid.UUID)
 	return id
+}
+
+// withInternalToken пропускает запросы с корректным X-Internal-Token
+// (провижининг заведений, /internal/v1). Сравнение constant-time —
+// токен не сверяется по-байтово с ранним выходом. Пустой сконфигурированный
+// токен закрывает API: любой запрос получает 401.
+func (s *Server) withInternalToken(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		got := r.Header.Get("X-Internal-Token")
+		if s.internalToken == "" ||
+			subtle.ConstantTimeCompare([]byte(got), []byte(s.internalToken)) != 1 {
+			writeProblem(w, http.StatusUnauthorized, problemTypeUnauth,
+				"Не авторизован", "Заголовок X-Internal-Token обязателен и должен совпадать")
+			return
+		}
+		next(w, r)
+	}
 }
 
 // statusWriter запоминает статус ответа для лога запроса.

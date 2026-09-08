@@ -1,0 +1,77 @@
+# Полный демо-стенд «Авито.Кухня»: платформа kitchen + PostgreSQL +
+# демо-заведение merchant-demo.
+#
+#   docker compose up --build
+#
+# Поднимается так: postgres (healthcheck) → kitchen (ждёт БД, применяет
+# миграции) → merchant-demo (регистрируется через Internal API, публикует
+# меню, открывается и начинает принимать вебхуки).
+#
+# После старта:
+#   платформа       http://localhost:8080  (публичный + Merchant + Internal API)
+#   демо-заведение  http://localhost:8081  (GET /orders — состояние кухни)
+#
+# Токен Internal API задаётся переменной KITCHEN_INTERNAL_TOKEN
+# (значение по умолчанию — dev-secret, для демо; в проде задаётся секретом).
+
+name: avito-kitchen
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kitchen
+      POSTGRES_PASSWORD: kitchen
+      POSTGRES_DB: kitchen
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kitchen -d kitchen"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    # Порт наружу не публикуем — база живёт во внутренней сети compose.
+    # Отладка: docker compose exec postgres psql -U kitchen -d kitchen
+
+  kitchen:
+    build: ./services/kitchen
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KITCHEN_POSTGRES_DSN: postgres://kitchen:kitchen@postgres:5432/kitchen?sslmode=disable
+      KITCHEN_INTERNAL_TOKEN: ${KITCHEN_INTERNAL_TOKEN:-dev-secret}
+      # Ретраи вебхуков — быстро, чтобы демо-сценарии были наглядными
+      # (продакшен-тайминги — см. KITCHEN_WEBHOOK_* в internal/config).
+      KITCHEN_WEBHOOK_BACKOFF_BASE: 2s
+      KITCHEN_WEBHOOK_BACKOFF_MAX: 30s
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "-", "http://localhost:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  merchant-demo:
+    build: ./services/merchant-demo
+    depends_on:
+      kitchen:
+        condition: service_healthy
+    environment:
+      DEMO_PLATFORM_URL: http://kitchen:8080
+      DEMO_INTERNAL_TOKEN: ${KITCHEN_INTERNAL_TOKEN:-dev-secret}
+      # Платформа зовёт нас по имени сервиса compose-сети, а слушаем :8081.
+      DEMO_PUBLIC_CALLBACK_URL: http://merchant-demo:8081
+      DEMO_KITCHEN_STEP: 3s
+      DEMO_POLL_INTERVAL: 5s
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "-", "http://localhost:8081/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

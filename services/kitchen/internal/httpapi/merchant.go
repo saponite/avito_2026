@@ -105,11 +105,19 @@ func parseCallbackPatch(raw json.RawMessage) (domain.CallbackPatch, error) {
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return domain.CallbackPatch{}, errors.New("callbackUrl должен быть строкой (URI) или null")
 	}
-	u, err := url.Parse(value)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return domain.CallbackPatch{}, fmt.Errorf("callbackUrl должен быть http(s) URI, получено %q", value)
+	if err := validateCallbackURL(value); err != nil {
+		return domain.CallbackPatch{}, err
 	}
 	return domain.CallbackPatch{Set: true, Value: &value}, nil
+}
+
+// validateCallbackURL проверяет адрес вебхуков: http(s) URI с хостом.
+func validateCallbackURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("callbackUrl должен быть http(s) URI, получено %q", raw)
+	}
+	return nil
 }
 
 // handleListMerchantMenuItems — GET /api/v1/merchant/menu-items (200),

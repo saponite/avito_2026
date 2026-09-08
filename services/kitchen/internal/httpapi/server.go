@@ -13,29 +13,33 @@ import (
 
 // Server — HTTP-сервер платформы.
 type Server struct {
-	catalog  *postgres.CatalogStore
-	cart     *postgres.CartStore
-	orders   *postgres.OrderStore
-	merchant *postgres.MerchantStore
-	log      *slog.Logger
-	mux      *http.ServeMux
+	catalog       *postgres.CatalogStore
+	cart          *postgres.CartStore
+	orders        *postgres.OrderStore
+	merchant      *postgres.MerchantStore
+	internalToken string
+	log           *slog.Logger
+	mux           *http.ServeMux
 }
 
-// New собирает сервер и регистрирует маршруты.
+// New собирает сервер и регистрирует маршруты. internalToken — токен
+// X-Internal-Token для /internal/v1 (пустой — внутренний API закрыт).
 func New(
 	catalog *postgres.CatalogStore,
 	cart *postgres.CartStore,
 	orders *postgres.OrderStore,
 	merchant *postgres.MerchantStore,
+	internalToken string,
 	log *slog.Logger,
 ) *Server {
 	s := &Server{
-		catalog:  catalog,
-		cart:     cart,
-		orders:   orders,
-		merchant: merchant,
-		log:      log,
-		mux:      http.NewServeMux(),
+		catalog:       catalog,
+		cart:          cart,
+		orders:        orders,
+		merchant:      merchant,
+		internalToken: internalToken,
+		log:           log,
+		mux:           http.NewServeMux(),
 	}
 
 	// Каталог (Public API, без аутентификации — см. openapi.yaml).
@@ -67,6 +71,9 @@ func New(
 	s.mux.HandleFunc("GET /api/v1/merchant/orders", s.withApiKey(s.handleListMerchantOrders))
 	s.mux.HandleFunc("GET /api/v1/merchant/orders/{orderId}", s.withApiKey(s.handleGetMerchantOrder))
 	s.mux.HandleFunc("POST /api/v1/merchant/orders/{orderId}/status", s.withApiKey(s.handleChangeOrderStatus))
+
+	// Internal API — провижининг заведений (X-Internal-Token).
+	s.mux.HandleFunc("POST /internal/v1/merchants/register", s.withInternalToken(s.handleRegisterMerchant))
 
 	// Инфраструктурный healthcheck (вне публичной спецификации).
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)

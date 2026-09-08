@@ -2,7 +2,7 @@ version: '3'
 
 # Глобальные переменные проекта
 vars:
-  GO_VERSION: '1.26'
+  GO_VERSION: '1.27'
   GOLANGCI_LINT_VERSION: 'v2.13.2'
   GCI_VERSION: 'v0.13.7'
   GOFUMPT_VERSION: 'v0.9.2'
@@ -38,7 +38,7 @@ tasks:
         find {{.ROOT_DIR}} -type f -name '*.go' ! -path '*/mocks/*' -exec {{.GOFUMPT}} -extra -w {} +
       - |
         echo "🎯 Сортируем импорты через gci ..."
-        find {{.ROOT_DIR}} -type f -name '*.go' ! -path '*/mocks/*' -exec {{.GCI}} write -s standard -s default -s "prefix(avito-kitchen)" {} +
+        find {{.ROOT_DIR}} -type f -name '*.go' ! -path '*/mocks/*' -exec {{.GCI}} write -s standard -s default -s "prefix(avito-kitchen)" -s "prefix(merchant-demo)" {} +
 
   install-golangci-lint:
     desc: "Устанавливает golangci-lint в каталог bin"
@@ -53,19 +53,24 @@ tasks:
       - test -x {{.GOLANGCI_LINT}}
 
   lint:
-    desc: "Запускает golangci-lint для модуля kitchen"
+    desc: "Запускает golangci-lint для всех go-модулей"
     deps: [ install-golangci-lint ]
     cmds:
       - task: lint-module
         vars:
           MODULE_DIR: services/kitchen
+      - task: lint-module
+        vars:
+          MODULE_DIR: services/merchant-demo
 
-  # Шаблон для линта одного модуля: при появлении новых сервисов
-  # (merchant-demo и т.д.) добавляем task: lint-module с их директорией.
+  # Линт одного модуля. Конфиг не указываем явно: golangci-lint сам находит
+  # ближайший .golangci.yml от корня модуля — у kitchen это корневой конфиг,
+  # у merchant-demo собственный (gofumpt требует module-path именно своего
+  # модуля, подробности — в шапке services/merchant-demo/.golangci.yml).
   # dir задан на уровне задачи: cmd-уровень dir в task 3.52 не применяется.
   lint-module:
     internal: true
     dir: '{{.ROOT_DIR}}/{{.MODULE_DIR}}'
     deps: [ install-golangci-lint ]
     cmds:
-      - '{{.GOLANGCI_LINT}} run ./... --config={{.ROOT_DIR}}/.golangci.yml'
+      - '{{.GOLANGCI_LINT}} run ./...'

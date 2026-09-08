@@ -1,0 +1,3 @@
+module merchant-demo
+
+go 1.27.1
