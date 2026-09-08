@@ -71,10 +71,10 @@ paths:
                 type: array
                 items: { $ref: '#/components/schemas/Merchant' }
               example:
-                - id: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                - id: a7fc1854-e556-4ff7-84dc-c0d849336b10
                   name: Сапонит Пицца
                   isOpen: true
-                - id: 9b2f6a1e-4c3d-4e5f-8a7b-1c2d3e4f5a6b
+                - id: c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f
                   name: Роллы Мастер
                   isOpen: false
         '400': { $ref: '#/components/responses/ValidationError' }
@@ -172,7 +172,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/AddCartItemRequest' }
-            example: { menuItemId: 6f1a2b3c-4d5e-6f70-8a9b-0c1d2e3f4a5b, quantity: 2 }
+            example: { menuItemId: 28503cba-b873-4a99-8055-5653be4fe807, quantity: 2 }
       responses:
         '201':
           description: Позиция добавлена, актуальная корзина
@@ -611,18 +611,26 @@ components:
       in: header
       name: X-User-Id
       description: |
-        Идентификатор пользователя (UUID). В MVP генерируется веб-клиентом;
+        Идентификатор пользователя (UUID v4). В MVP генерируется веб-клиентом;
         в продакшене заменяется токеном авторизации Авито без изменения схемы API.
+        Пример: `X-User-Id: 7b9f3c52-8d1e-4a67-9f2b-3c8d5e1a4b90`.
     ApiKeyHeader:
       type: apiKey
       in: header
       name: X-Api-Key
-      description: Ключ заведения, выданный при регистрации.
+      description: |
+        Ключ заведения, выданный при регистрации через Internal API
+        (32 hex-символа, генерируется платформой).
+        Пример: `X-Api-Key: d801a64b108d05c512554dbc28935287`.
     InternalTokenHeader:
       type: apiKey
       in: header
       name: X-Internal-Token
-      description: Внутренний токен платформы (onboarding заведений).
+      description: |
+        Внутренний токен платформы (onboarding заведений). Совпадает с
+        переменной `KITCHEN_INTERNAL_TOKEN`; при пустом токене на платформе
+        внутренний API закрыт (любой запрос — 401).
+        Пример: `X-Internal-Token: dev-secret`.
   parameters:
     MerchantId:
       name: merchantId
@@ -630,24 +638,28 @@ components:
       required: true
       description: Идентификатор заведения
       schema: { $ref: '#/components/schemas/Uuid' }
+      example: a7fc1854-e556-4ff7-84dc-c0d849336b10
     MenuItemId:
       name: menuItemId
       in: path
       required: true
       description: Идентификатор позиции меню
       schema: { $ref: '#/components/schemas/Uuid' }
+      example: 28503cba-b873-4a99-8055-5653be4fe807
     CartItemId:
       name: cartItemId
       in: path
       required: true
       description: Идентификатор позиции корзины
       schema: { $ref: '#/components/schemas/Uuid' }
+      example: d42a9b7c-1e3f-4a5b-8c6d-9e0f1a2b3c4d
     OrderId:
       name: orderId
       in: path
       required: true
       description: Идентификатор заказа
       schema: { $ref: '#/components/schemas/Uuid' }
+      example: 56bbef97-a9bf-49bc-9be2-244b3a9be5c2
 
   responses:
     Unauthorized:
@@ -697,7 +709,7 @@ components:
       type: string
       format: uuid
       description: UUID v4
-      example: 3fa85f64-5717-4562-b3fc-2c963f66afa6
+      example: a7fc1854-e556-4ff7-84dc-c0d849336b10
 
     Error:
       type: object
@@ -1015,7 +1027,11 @@ components:
         merchantId: { $ref: '#/components/schemas/Uuid' }
         apiKey:
           type: string
-          description: Ключ Merchant API (возвращается только при регистрации)
+          description: |
+            Ключ Merchant API (возвращается только при регистрации).
+            32 hex-символа, генерируется crypto/rand — не секрет, который
+            знает регистрирующий, а выдача платформы.
+          example: d801a64b108d05c512554dbc28935287
         name:
           type: string
           example: Сапонит Пицца
@@ -1040,6 +1056,7 @@ components:
           type: string
           format: date-time
           description: Момент события на платформе
+          example: '2026-09-08T05:53:48.965036Z'
         order: { $ref: '#/components/schemas/Order' }
       required: [eventId, event, occurredAt, order]
 
@@ -1047,7 +1064,9 @@ components:
       type: string
       format: date-time
       description: Момент создания
+      example: '2026-09-08T05:51:19.224880Z'
     UpdatedAt:
       type: string
       format: date-time
       description: Момент последнего обновления
+      example: '2026-09-08T05:53:54.993144Z'
