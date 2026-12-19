@@ -87,13 +87,20 @@ func (a *App) PollNew(ctx context.Context) {
 		a.log.Warn("фолбэк-опрос новых заказов", "error", err)
 		return
 	}
+
 	for i := range orders {
 		o := orders[i]
 		a.mu.Lock()
-		_, known := a.orders[o.ID]
+		_, known := a.orders[o.ID] // known — известен. known сохраняет информацию о том, был ли заказ известен до обновления состояния
+		if known {
+			a.mu.Unlock()
+			continue
+		}
+
 		a.applyOrderLocked(&o)
-		startSim := !known && a.shouldSimulateLocked(o.ID, o.Status)
+		startSim := a.shouldSimulateLocked(o.ID, o.Status)
 		a.mu.Unlock()
+
 		if startSim {
 			a.log.Info("заказ подхвачен фолбэк-опросом", "order_id", o.ID)
 			a.simulate(ctx, o.ID, o.Status)
